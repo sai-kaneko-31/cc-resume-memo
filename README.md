@@ -86,6 +86,10 @@ A restore reads the whole memo, so finished items would cost tokens in every res
 - Exit codes: 0 ok, 1 YAML problem, 2 secret-like text, 3 YAML not checked because neither ruby nor python3 with PyYAML is installed.
 - `--secrets-only <file>` scans any text file for secret-like text and does not load it as YAML (exit 0, 2 for secret-like text, or 64 when the file is missing). `known-issue.sh` uses it on the entries it writes.
 - A `Note:` line never changes the exit code. An open memo that still has `done` items gets one.
+- When the YAML check fails (exit 1), a line scan prints `Hint: line N: ...` for each plain value with a `: ` or a ` #` in the middle. The parser stops at its first error, so one run shows most of the problem values.
+- The scan also hints a plain list item that starts with `label: ` under `done`, `in_progress`, `next`, `open_questions`, `commands` or `user_instructions`.
+- A hint gives the line number and the form, not the text of the line. It never changes the exit code. The scan skips block scalars, quoted values, quoted keys and a line that continues a wrapped value, and it cannot see a wrong indent.
+- `RESUME_MEMO_HINTS=always` runs the line scan also when the YAML check passes or was not run, to look for false positives.
 - It also checks an archive file (no header keys, no `status`).
 
 ## Requirements
