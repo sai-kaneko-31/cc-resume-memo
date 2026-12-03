@@ -20,7 +20,7 @@
 #
 # Hints (printed as "Hint: line N: ...", they never change the exit code)
 #   When the YAML check fails (exit 1), a line scan lists every plain value that
-#   causes the usual failures with its line number, so one run shows them all. The
+#   causes the usual failures with its line number, so one run shows most of them. The
 #   parser stops at its first syntax error, the list check names an item by its
 #   index, and the " #" check gives a count. The scan reports three forms:
 #     - a ": " in the middle of a plain value
@@ -28,9 +28,10 @@
 #     - a label followed by ": " at the start of a plain list item of done,
 #       in_progress, next, open_questions, commands or user_instructions
 #       (YAML reads the item as a mapping). The other keys hold mappings by design.
-#   It skips block scalars (|, >) and quoted values, and it prints the line
-#   number and the form, never the text of the line. It cannot see a wrong
-#   indent, a replaced range or a Python replacement slip.
+#   It skips block scalars (|, >), quoted values and quoted keys, and a line that
+#   continues a wrapped plain value. It prints the line number and the form,
+#   never the text of the line. It cannot see a wrong indent, a replaced range
+#   or a Python replacement slip.
 #
 # The same script checks an archive file (no header keys, no status).
 #
