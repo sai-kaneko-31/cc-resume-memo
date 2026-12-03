@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- When the YAML check fails (exit 1), `check-memo.sh` prints one `Hint: line N: ...` line per problem value, so one run lists them all. The parser stops at its first syntax error, and the other checks name an item by its index or give a count. Three forms are found: a `: ` in the middle of a plain value, a ` #` in a plain value, and a label followed by `: ` at the start of a plain list item. The label form is limited to the list keys that the list check covers, because the other keys hold mappings by design. Block scalars and quoted values are skipped. The hint gives the line number and the form, not the text of the line. The exit code does not change. A wrong indent, a replaced range and a Python replacement slip are not detected.
+- `RESUME_MEMO_HINTS=always` runs the same scan when the YAML check passes or was not run, for looking for false positives.
+
 ## [0.3.0] - 2026-11-24
 
 ### Added
