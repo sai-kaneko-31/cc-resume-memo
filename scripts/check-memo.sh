@@ -18,11 +18,27 @@
 #   belong in the archive (done/<memo file name>), not in the memo a restore reads.
 #   The check is line-based, so it also runs when no YAML runtime is available.
 #
+# Hints (printed as "Hint: line N: ...", they never change the exit code)
+#   When the YAML check fails (exit 1), a line scan lists every plain value that
+#   causes the usual failures with its line number, so one run shows them all. The
+#   parser stops at its first syntax error, the list check names an item by its
+#   index, and the " #" check gives a count. The scan reports three forms:
+#     - a ": " in the middle of a plain value
+#     - a " #" in a plain value (the rest of the line is read as a comment)
+#     - a label followed by ": " at the start of a plain list item of done,
+#       in_progress, next, open_questions, commands or user_instructions
+#       (YAML reads the item as a mapping). The other keys hold mappings by design.
+#   It skips block scalars (|, >) and quoted values, and it prints the line
+#   number and the form, never the text of the line. It cannot see a wrong
+#   indent, a replaced range or a Python replacement slip.
+#
 # The same script checks an archive file (no header keys, no status).
 #
 # Environment (mainly for the tests)
 #   RESUME_MEMO_YAML    ruby | python | none    force the YAML runtime
 #   RESUME_MEMO_PYTHON  python executable to use instead of python3
+#   RESUME_MEMO_HINTS   always    run the line scan also when the YAML check passes
+#                                 or was not run (to look for false positives)
 
 set -u
 
@@ -154,6 +170,121 @@ with open(sys.argv[1], encoding="utf-8") as f:
 ' "$file"
 }
 
+# Line scan for the Hints. It tracks block scalars and quoted values the way the
+# done: count below tracks items: the first "- " line under a top-level key sets
+# the item indent, a block scalar's text is indented deeper than its parent, and
+# a comment line does not end anything. Bytes are compared (LC_ALL=C), so the
+# text can be in any encoding. It prints the line number and the form, not the line.
+scan_hints() {
+  LC_ALL=C awk -v keys="$list_keys" '
+    function indent_of(s) { match(s, /^ */); return RLENGTH }
+    function hint(t) { printf "Hint: line %d: %s\n", NR, t }
+    # index of the quote that closes the string opened before position i, or 0
+    function quote_end(s, i, qc,   n, ch) {
+      n = length(s)
+      while (i <= n) {
+        ch = substr(s, i, 1)
+        if (qc == dq) {
+          if (ch == "\\") { i += 2; continue }
+          if (ch == dq) return i
+        } else if (ch == sq) {
+          if (substr(s, i + 1, 1) != sq) return i
+          i++
+        }
+        i++
+      }
+      return 0
+    }
+    # bracket depth after s, starting from depth d
+    function flow_depth(s, d,   i, n, ch, e) {
+      n = length(s)
+      for (i = 1; i <= n; i++) {
+        ch = substr(s, i, 1)
+        if (ch == dq || ch == sq) {
+          e = quote_end(s, i + 1, ch)
+          if (e == 0) return d
+          i = e
+        } else if (ch == "[" || ch == "{") d++
+        else if (ch == "]" || ch == "}") d--
+        else if (ch == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t]/)) return d
+      }
+      return d
+    }
+    # v is the text after "key:" or "- "; kcol is the column its block scalar text must be deeper than
+    function value(v, kcol,   c, h, body) {
+      if (v == "") return
+      c = substr(v, 1, 1)
+      if (c == dq || c == sq) {
+        if (quote_end(v, 2, c) == 0) q = c
+        return
+      }
+      if (c == "[" || c == "{") { fd = flow_depth(v, 0); return }
+      if (v ~ /^[|>][-+0-9]*([ \t]+#.*)?[ \t]*$/) { blk = 1; blk_ind = kcol; return }
+      h = 0
+      if (c == "#") h = 1
+      else if (match(v, /[ \t]#/)) h = RSTART + 1
+      body = h ? substr(v, 1, h - 1) : v
+      if (h) hint(t_hash)
+      if (body ~ /:([ \t]|$)/) hint(t_colon)
+    }
+    BEGIN {
+      dq = sprintf("%c", 34); sq = sprintf("%c", 39)
+      t_colon = "a plain value contains \": \" (or ends with \":\"). YAML reads it as a nested mapping or stops with a syntax error. Write the value as a \"|\" block scalar."
+      t_hash = "a plain value contains \" #\". YAML reads the rest of the line as a comment and drops it. Write the value as a \"|\" block scalar."
+      t_label = "a plain list item starts with a label followed by \":\". YAML reads the item as a mapping, not as a string. Write the item as \"- |\"."
+      item_ind = -1
+    }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (blk) {
+        if (line ~ /^[ \t]*$/) next
+        if (indent_of(line) > blk_ind) next
+        blk = 0
+      }
+      if (q != "") {
+        if (quote_end(line, 1, q) > 0) q = ""
+        next
+      }
+      if (fd > 0) { fd = flow_depth(line, fd); next }
+      ind = indent_of(line)
+      r = substr(line, ind + 1)
+      if (r == "" || r ~ /^#/ || r ~ /^(---|\.\.\.)([ \t]|$)/) next
+      col = ind; dash = ind; isitem = 0
+      while (r ~ /^-([ \t]|$)/) {
+        isitem = 1
+        dash = col
+        rest = substr(r, 2)
+        match(rest, /^[ \t]*/)
+        col += 1 + RLENGTH
+        r = substr(rest, RLENGTH + 1)
+      }
+      if (ind == 0 && !isitem) {
+        k = r
+        sub(/:.*/, "", k)
+        in_list_key = (index(" " keys " ", " " k " ") > 0)
+        item_ind = -1
+      }
+      top = 0
+      if (isitem && in_list_key) {
+        if (item_ind < 0) item_ind = ind
+        top = (ind == item_ind)
+      }
+      if (r == "") next
+      c = substr(r, 1, 1)
+      if (c == dq || c == sq || c == "[" || c == "{") { value(r, isitem ? dash : ind); next }
+      if (match(r, /:([ \t]|$)/)) {
+        if (top) hint(t_label)
+        v = substr(r, RSTART + 1)
+        sub(/^[ \t]+/, "", v)
+        value(v, col)
+      } else {
+        value(r, isitem ? dash : ind)
+      }
+    }
+  ' "$file"
+}
+
 runtime="${RESUME_MEMO_YAML:-auto}"
 if [ "$runtime" = auto ]; then
   if command -v ruby >/dev/null 2>&1; then
@@ -218,6 +349,9 @@ case "$yaml_status" in
   1) echo "YAML: FAILED ($yaml_label)"; printf '%s\n' "$yaml_out" ;;
   3) echo "YAML: NOT CHECKED (no ruby, and no python3 with PyYAML)" ;;
 esac
+if [ "$yaml_status" -eq 1 ] || [ "${RESUME_MEMO_HINTS:-}" = always ]; then
+  scan_hints
+fi
 
 # Count the top-level items under "done:" in an open memo. The first "- " line
 # under the key sets the item indent, and only "- " lines at that indent count:
