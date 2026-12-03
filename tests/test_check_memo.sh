@@ -134,7 +134,7 @@ status: open
 next:
   - fix the bug: it fails on empty input
   - Steps:
-      - one
+      - one: two
 commands:
 - ls: -la
 EOF
@@ -185,7 +185,7 @@ refs:
   - path: scripts/check-memo.sh
     note: the check
   - {path: x/y,
-     note: z}
+     note: z, other: w}
 commands:
   - ls -la
 EOF
