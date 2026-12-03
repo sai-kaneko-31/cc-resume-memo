@@ -156,6 +156,8 @@ refs:
   - path: a/b
     note: n
 EOF
+# A "#" that starts the value (after "key: " or "- ") turns the whole value into a comment: the value is null.
+printf 'task: x\nstatus: open\ngoal: #now\nnext:\n  - #123 fix the loop\n' > "$tmp/hint-hash-start.yml"
 # A memo that loads: nothing in it is a problem, but every line has the look of one. Block scalars, quoted
 # strings (also over two lines), a flow mapping over two lines, a URL with a "#", and the mapping items
 # of decisions and refs must not get a hint.
@@ -221,6 +223,7 @@ run_runtime_cases() {
   # Items at indent 0, a bare "label:", and a nested list that is not an item of the key (line 6) are told apart.
   expect_hint_lines "[$rt] hint: label lines only, at the item indent" 1 "4,5,8" -- env RESUME_MEMO_YAML="$rt" "$check" "$tmp/hint-label.yml"
   expect_hint_lines "[$rt] hint: all three forms in one run, past the first syntax error" 1 "3,5,6" -- env RESUME_MEMO_YAML="$rt" "$check" "$tmp/hint-all.yml"
+  expect_hint_lines "[$rt] hint: a value that starts with '#' is a ' #' hint" 1 "3,5" -- env RESUME_MEMO_YAML="$rt" "$check" "$tmp/hint-hash-start.yml"
   expect_hint_lines "[$rt] hint: a memo that loads gets none" 0 "" -- env RESUME_MEMO_YAML="$rt" "$check" "$tmp/hint-clean.yml"
   local f
   for f in hint-clean valid hash-in-block hash-quoted hash-url archive; do
