@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- `skills/resume-memo/SKILL.md` is 28% smaller (22,549 to 16,146 characters). The text that only one branch of the skill uses moved word for word into `skills/resume-memo/references/`: `restoring.md` (resuming from a memo), `known-issues.md` (what to do when `list`, `search` or `dir` fails, and the `search`, `recur` and `add` steps with their exit codes) and `check-fixes.md` (fixing exit 1 of the memo check). `SKILL.md` names each file where the text used to be. Claude Code puts the skill text back into the context after every compaction, so a smaller `SKILL.md` costs fewer tokens in a long session. Nothing moved out of the paths that every save takes (where to write, what to write, the template, the archive, the check, the closing message).
+- `skills/resume-memo/SKILL.md` is 28% smaller (22,549 to 16,146 characters). The text that only one branch of the skill uses moved into `skills/resume-memo/references/` with its wording unchanged, apart from two small additions in `known-issues.md`: `restoring.md` (resuming from a memo), `known-issues.md` (what to do when `list`, `search` or `dir` fails, and the `search`, `recur` and `add` steps with their exit codes) and `check-fixes.md` (fixing exit 1 of the memo check). `SKILL.md` names each file where the text used to be. After a compaction, Claude Code puts the text of each invoked skill back into the context, so a smaller `SKILL.md` costs fewer tokens in a long session. Nothing moved out of the paths that every save takes (where to write, what to write, the template, the archive, the check, the closing message).
 
 ## [0.4.0] - 2026-12-03
 

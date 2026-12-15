@@ -1,6 +1,6 @@
 # Known issues: failures and recording
 
-Moved here verbatim from "Known issues" in SKILL.md. Section names in quotes ("Reading", "Closing message") are parts of SKILL.md.
+Moved here from "Known issues" in SKILL.md. The text is as it was, except for two new pieces: the first sentence under "When list, search or dir fails" and the pointer in exit 64 below. "Closing message" is a section of SKILL.md. "All three" below means the three conditions in the "Recording" paragraph of "Known issues" there.
 
 ## When list, search or dir fails
 
@@ -29,4 +29,4 @@ The slug starts with a lowercase letter or digit, then has lowercase letters, di
 - 2: secret-like text was found and nothing was written. Keep the variable name and drop the value. The scan also refuses a phrase that only looks like an assignment, such as `secret: environment-variable-values`: reword it and run it again.
 - 4: `add` found a file with this slug. The message says whether it is an entry, a symbolic link or a note written by hand. For an entry with the same cause, use `recur`. Otherwise choose another slug. The file is not changed.
 - 5: `recur` found no entry with this slug. A note written by hand or a symbolic link with that name counts as none, and is not changed.
-- 64: usage error. The message says what is wrong, for example a bad `RESUME_MEMO_ISSUES_DIR` (see "Reading"), a bad slug, a rule or note over 200 characters, a note with a newline, a blank rule or note, an entry without the `rule:` first line, a `case:` line or a `prevention:` line, or an entry that has `count:`, `first_seen:`, `last_seen:` or `recurrence:` lines of its own.
+- 64: usage error. The message says what is wrong, for example a bad `RESUME_MEMO_ISSUES_DIR` (see "When list, search or dir fails" above), a bad slug, a rule or note over 200 characters, a note with a newline, a blank rule or note, an entry without the `rule:` first line, a `case:` line or a `prevention:` line, or an entry that has `count:`, `first_seen:`, `last_seen:` or `recurrence:` lines of its own.
