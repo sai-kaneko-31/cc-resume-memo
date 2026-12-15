@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `skills/resume-memo/SKILL.md` is 28% smaller (22,549 to 16,146 characters). The text that only one branch of the skill uses moved into three files under `skills/resume-memo/references/`: `restoring.md` (resuming from a memo), `known-issues.md` (what to do when `list`, `search` or `dir` fails, and the `search`, `recur` and `add` steps with their exit codes) and `check-fixes.md` (fixing exit 1 of the memo check). The wording is unchanged, apart from a title and a short note at the top of each file and two small additions in `known-issues.md`. `SKILL.md` names each file where the text used to be. After a compaction, Claude Code puts the text of invoked skills back into the context, up to a size limit that differs between builds, so a smaller `SKILL.md` can cost fewer tokens in a long session. The steps of a save (where to write, what to write, the template, the archive, the check and its exit codes, the closing message) stay in `SKILL.md`.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
