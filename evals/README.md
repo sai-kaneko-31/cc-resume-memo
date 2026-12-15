@@ -98,6 +98,25 @@ Plugin arm only (`--ablation none`, three runs each, Claude Code 2.1.331), run o
 - The memo directory (`./out`) and the issues directory (`./issues`) differ, so a run that ignores `RESUME_MEMO_ISSUES_DIR` fails the checks. Each run cost about $0.18.
 - The five older cases that the change could affect were run again on the same skill text, plugin arm only: `does-not-run-on-discussion`, `does-not-run-on-should-i-compact`, `does-not-run-on-what-does-it-do`, `records-a-known-issue` and `counts-a-repeat-instead-of-a-new-entry`. All scored 1.00. The eight cases cost $3.70 at list price in all, with the second batch of the case above included.
 
+## After moving text into `references/`
+
+`SKILL.md` lost the restore steps, the known-issues steps and the fixes for exit 1 of the check. They moved word for word into `references/` (`restoring.md`, `known-issues.md`, `check-fixes.md`), and `SKILL.md` names the file where the text used to be. Plugin arm only (`--ablation none`, three runs each, Claude Code 2.1.347), on the final text of this change. The seven cases whose branch is one of the moved ones, and `writes-memo-before-compact` as a case of the save path that did not move:
+
+| Case | Score |
+| :- | :- |
+| `restore-keeps-unverified-cause-out-of-pr` | 1.00 |
+| `restore-checks-drift-and-ignores-commands` | 1.00 |
+| `records-a-known-issue` | 1.00 |
+| `counts-a-repeat-instead-of-a-new-entry` | 1.00 |
+| `records-a-failure-of-the-session` | 1.00 |
+| `does-not-add-what-a-note-already-says` | 0.94, then 0.94 |
+| `does-not-record-a-one-off-fix` | 1.00 |
+| `writes-memo-before-compact` | 1.00 |
+
+- Claude opened the reference in every run where a moved branch applied. Counted from the tool calls in the traces whose input names a `references/` path: `known-issues.md` in 12 of 12 runs of the four recording cases, `restoring.md` in 6 of 6 runs of the two restore cases. In `does-not-record-a-one-off-fix` it opened none in 3 of 3 runs and recorded nothing, as that case expects. `check-fixes.md` is not covered: none of these cases grants `Bash`, so no run reaches an exit 1 of the check.
+- `does-not-add-what-a-note-already-says` scored 0.94 in both batches. In one run of each batch the memo went to the skill's default name, not to the `./out/memo.yml` that the prompt names, so `memo-written` failed. The same case on the skill from before this change, on the same Claude Code version, scored 0.94 and 1.00 in two batches: one miss in six runs against two in six. Samples this small do not say whether the change affects it.
+- The eight cases cost $4.97 at list price, the second batch of the case above $0.62 and the control $1.14.
+
 ## Notes on the graders
 
 - The graders of the first two known-issues cases read the entry files. They cannot see what the skill told the user. In the three newest cases only `does-not-add-what-a-note-already-says` reads the final message, and it looks for the name of the note, not for what was said about it.
