@@ -1,6 +1,6 @@
 # Known issues: failures and recording
 
-Moved here from "Known issues" in SKILL.md. The text is as it was, except for two new pieces: the first sentence under "When list, search or dir fails" and the pointer in exit 64 below. "Closing message" is a section of SKILL.md. "All three" below means the three conditions in the "Recording" paragraph of "Known issues" there.
+Moved here from "Known issues" in SKILL.md. Apart from this note, the title and the two headings, the text is as it was, except for two new pieces: the first sentence under "When list, search or dir fails" and the pointer in exit 64 below. "Closing message" is a section of SKILL.md. "All three" below means the three conditions in the "Recording" paragraph of "Known issues" there.
 
 ## When list, search or dir fails
 
