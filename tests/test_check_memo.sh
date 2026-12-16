@@ -323,6 +323,8 @@ run_fix_cases() {
   cp "$d/header-hash.yml" "$d/header-hash.want"
   expect "[$rt] --fix: a header value with ' #' is not rewritten" 1 "Fix: not applied. Line(s) 2 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
   expect_file "[$rt] --fix: the header line is left as it was" "$d/header-hash.yml" "$d/header-hash.want"
+  # The check's own advice (a | block scalar) would break a header line, so the refusal has to say the opposite.
+  expect "[$rt] --fix: the refusal tells the writer to keep a header value plain" 1 "not a | block scalar" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
   printf 'task: x\nstatus: open\ncwd: /a: b\ngoal: fix it: soon\n' > "$d/header-colon.yml"
   cp "$d/header-colon.yml" "$d/header-colon.want"
   expect "[$rt] --fix: a header value with ': ' is not rewritten, and the other lines stay too" 1 "Line(s) 3 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-colon.yml"

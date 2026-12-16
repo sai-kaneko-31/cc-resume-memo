@@ -2,7 +2,7 @@
 
 Moved here verbatim from "Check after writing" in SKILL.md. Read it when `check-memo.sh` exits 1.
 
-`--fix` has already single-quoted the plain values that the line scan reported, when that made the check pass. Exit 1 after `--fix` means it could not (the output says `Fix: not applied`: for example a value that goes on over a second line), or the failure is not one that the scan reports (a list item that is a boolean, a wrong indent). Fix those by hand:
+`--fix` has already single-quoted the plain values that the line scan reported, when that made the check pass. A ` #` inside a value it quoted is now part of the text, not a comment: delete it by hand if it was meant as a comment. Exit 1 after `--fix` means one of three things. The output says `Fix: not applied` because a value goes on over a second line. The output says `Fix: not applied` and names a line that holds a header value (`status`, `created`, `cwd`, `branch` or `head`): nothing in the memo was changed, not even the other reported lines. Or the failure is not one that the scan reports (a list item that is a boolean, a wrong indent). Fix these by hand, using the list below. For a header value do not use a `|` block scalar: `status` is matched as the line `status: open` by `check-memo.sh` and `lib-find-memos.sh`, and the other header lines are printed as they are when a session starts, so a `|` would hide the value. Take the ` #` comment or the `: ` out of the value instead.
 
 Fixing exit 1:
 

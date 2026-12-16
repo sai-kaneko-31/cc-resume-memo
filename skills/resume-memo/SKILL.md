@@ -132,7 +132,7 @@ Run the check before the closing message. A memo reads fine as text, so a mistak
 "${CLAUDE_PLUGIN_ROOT}/scripts/check-memo.sh" --fix <memo path>
 ```
 
-`--fix` single-quotes the plain values that a failed check reports (a `: ` or ` #` in a value, a label followed by `: ` at the start of a list item) and keeps the result only when the check then passes. When the output says `Fixed:`, the file on disk differs from what you wrote on those lines: read it again before you edit it. `Fix: not applied` means the memo is as you wrote it and has to be fixed by hand (see exit code 1).
+`--fix` single-quotes the plain values that a failed check reports (a `: ` or ` #` in a value, a label followed by `: ` at the start of a list item) and keeps the result only when the check then passes. When the output says `Fixed:`, the file on disk differs from what you wrote on those lines: read it again before you edit it. A ` #` in a value it quoted stays in the value as text: delete it by hand if it was a comment. `--fix` never rewrites a header value (`status`, `created`, `cwd`, `branch`, `head`): it names the line and changes nothing. `Fix: not applied` means the memo is as you wrote it and has to be fixed by hand (see exit code 1).
 
 Exit codes:
 

@@ -380,7 +380,7 @@ apply_fix() {
   refused=$(fix_lines "$spec" 2>&1 > "$candidate" | paste -sd, -)
   if [ -n "$refused" ]; then
     # A header value (status, created, ...) with a ": " or " #" is read by its exact text: leave it to the writer.
-    fix_note="Fix: not applied. Line(s) $refused hold a header value (status, created, cwd, branch or head). Fix it by hand; nothing was changed."
+    fix_note="Fix: not applied. Line(s) $refused hold a header value (status, created, cwd, branch or head). Fix it by hand, and keep it a plain value, not a | block scalar, because these lines are read as written. Nothing was changed."
     rm -f "$backup" "$candidate"
     return 0
   fi
