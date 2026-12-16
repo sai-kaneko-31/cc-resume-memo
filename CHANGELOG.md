@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
 - `check-memo.sh --fix <memo>` single-quotes the plain values that a failed check reports by line (a `: ` or ` #` in a value, a label followed by `: ` at the start of a list item), then checks the memo again. In `key: value` only the value is quoted, a list item is quoted whole, and an apostrophe is doubled. The result is kept only when the check then passes; otherwise the file is put back exactly as it was and the output says `Fix: not applied`. A value that goes on over a second line is therefore left for the writer. A reported header value (`task`, `status`, `created`, `cwd`, `branch`, `head`) is never rewritten: nothing is changed and the output names the lines. These are one-line values that are read line by line, and quoting could turn a trailing ` #` comment into part of the value. Their hints tell the writer to reword the value, not to use a `|` block scalar. A ` #` in a value that was quoted becomes part of the text, and the output says so. With no YAML runtime nothing is changed, since the result could not be checked. The file on disk differs from what the writer wrote on the fixed lines, so the output tells the writer to read it again before editing it. This removes the rewrite round that the usual failure (a `: ` or ` #` in a plain value) cost after every save.
