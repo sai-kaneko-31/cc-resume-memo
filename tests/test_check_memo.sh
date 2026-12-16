@@ -271,5 +271,161 @@ expect "secrets-only: missing file" 64 "usage" -- "$check" --secrets-only "$tmp/
 expect "usage: no argument" 64 "usage" -- "$check"
 expect "usage: missing file" 64 "usage" -- "$check" "$tmp/does-not-exist.yml"
 
+# expect_file <label> <file> <expected content file>: the file must equal the expected content.
+expect_file() {
+  local label="$1" actual="$2" want="$3"
+  if cmp -s "$actual" "$want"; then
+    echo "ok   $label"
+    pass=$((pass + 1))
+  else
+    echo "FAIL $label: the file differs from the expected content"
+    diff "$want" "$actual" | sed 's/^/    /'
+    fail=$((fail + 1))
+  fi
+}
+
+# --fix: a memo that fails the check gets its plain values single-quoted, on the lines the line scan reports.
+# The fix is kept only when the check passes afterwards; otherwise the memo is put back as it was.
+run_fix_cases() {
+  local rt="$1"
+  local d="$tmp/fix-$rt"
+  mkdir -p "$d"
+
+  printf 'task: x\nstatus: open\ngoal: fix it: soon\n' > "$d/colon.yml"
+  printf 'task: x\nstatus: open\ngoal: '"'"'fix it: soon'"'"'\n' > "$d/colon.want"
+  expect "[$rt] --fix: ': ' in a value" 0 "Fixed: line 3" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/colon.yml"
+  expect_file "[$rt] --fix: the value is single-quoted and the key is kept" "$d/colon.yml" "$d/colon.want"
+  expect "[$rt] --fix: the fixed memo passes the plain check" 0 "YAML: ok ($rt)" -- env RESUME_MEMO_YAML="$rt" "$check" "$d/colon.yml"
+
+  printf 'task: x\nstatus: open\nnext:\n  - fix the bug: it fails on empty input\n  - second step\n' > "$d/label.yml"
+  printf 'task: x\nstatus: open\nnext:\n  - '"'"'fix the bug: it fails on empty input'"'"'\n  - second step\n' > "$d/label.want"
+  expect "[$rt] --fix: a label in a plain list item" 0 "Fixed: line 4" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/label.yml"
+  expect_file "[$rt] --fix: the whole item is quoted" "$d/label.yml" "$d/label.want"
+
+  # A list item with a label and a second ": " gets two hints; the whole item is still the value.
+  printf 'task: x\nstatus: open\nnext:\n  - fix the bug: it fails: on empty input\n' > "$d/label2.yml"
+  printf 'task: x\nstatus: open\nnext:\n  - '"'"'fix the bug: it fails: on empty input'"'"'\n' > "$d/label2.want"
+  expect "[$rt] --fix: a label and a second colon in one item" 0 "Fixed: line 4" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/label2.yml"
+  expect_file "[$rt] --fix: the whole item is quoted, not split at the first colon" "$d/label2.yml" "$d/label2.want"
+
+  printf 'task: x\nstatus: open\nnext:\n  - fix the loop, see issue #123 for the expected behaviour\n' > "$d/hash.yml"
+  printf 'task: x\nstatus: open\nnext:\n  - '"'"'fix the loop, see issue #123 for the expected behaviour'"'"'\n' > "$d/hash.want"
+  expect "[$rt] --fix: ' #' in a plain list item" 0 "Fixed: line 4" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/hash.yml"
+  expect_file "[$rt] --fix: the text after ' #' is kept" "$d/hash.yml" "$d/hash.want"
+
+  # A " #" that becomes text is said so, because the writer may have meant a comment. A ": " alone is not announced.
+  printf 'task: x\nstatus: open\nnext:\n  - see issue #123 for details\n' > "$d/hash2.yml"
+  printf 'task: x\nstatus: open\ngoal: fix it: soon\n' > "$d/colon2.yml"
+  expect_lacks "[$rt] --fix: a ': ' fix does not talk about ' #'" 0 "kept as text" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/colon2.yml"
+  expect "[$rt] --fix: a ' #' kept as text is announced" 0 "kept as text" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/hash2.yml"
+  # A header value is read by its exact text (status decides the done: note): never rewritten, whatever the form.
+  printf 'task: x\nstatus: open # keep\nnext:\n  - go on\n' > "$d/header-hash.yml"
+  cp "$d/header-hash.yml" "$d/header-hash.want"
+  expect "[$rt] --fix: a header value with ' #' is not rewritten" 1 "Fix: not applied. Line(s) 2 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
+  expect_file "[$rt] --fix: the header line is left as it was" "$d/header-hash.yml" "$d/header-hash.want"
+  # The check's own advice (a | block scalar) would break a header line, so the refusal has to say the opposite.
+  expect "[$rt] --fix: the refusal tells the writer to keep a header value on one line" 1 "not as a | block scalar" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
+  expect "[$rt] --fix: the refusal lists all six header keys" 1 "(task, status, created, cwd, branch, head)" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
+  # The hint of a header line must not advise a | block scalar (status: | would no longer match grep '^status: open');
+  # the hint of any other value still does.
+  printf 'task: fix a: b\nstatus: open\ngoal: fix a: b\n' > "$d/header-hint.yml"
+  expect "[$rt] hint: a header value with ' #' is told to drop the comment" 1 "This is a one-line header value: delete the comment or reword the value." -- env RESUME_MEMO_YAML="$rt" "$check" "$d/header-hash.yml"
+  expect "[$rt] hint: a header value is told to stay on one line" 1 "This is a one-line header value: reword it" -- env RESUME_MEMO_YAML="$rt" "$check" "$d/header-hint.yml"
+  expect "[$rt] hint: a plain goal still gets the block scalar advice" 1 "line 3: a plain value contains \": \" (or ends with \":\"). YAML reads it as a nested mapping or stops with a syntax error. Write the value" -- env RESUME_MEMO_YAML="$rt" "$check" "$d/header-hint.yml"
+  cp "$d/header-hint.yml" "$d/header-hint.want"
+  expect "[$rt] --fix: task is a header value too, so the goal line is not fixed either" 1 "Line(s) 1 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hint.yml"
+  expect_file "[$rt] --fix: nothing changed in that memo" "$d/header-hint.yml" "$d/header-hint.want"
+  printf 'task: x\nstatus: open\ncwd: /a: b\ngoal: fix it: soon\n' > "$d/header-colon.yml"
+  cp "$d/header-colon.yml" "$d/header-colon.want"
+  expect "[$rt] --fix: a header value with ': ' is not rewritten, and the other lines stay too" 1 "Line(s) 3 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-colon.yml"
+  expect_file "[$rt] --fix: nothing in that memo changed" "$d/header-colon.yml" "$d/header-colon.want"
+  # The same key one level down (a mapping item) is not a header value.
+  printf 'task: x\nstatus: open\nrefs:\n  - status: done: yes\n    note: n\n' > "$d/nested-status.yml"
+  expect "[$rt] --fix: a nested key named status is fixed" 0 "Fixed: line 4" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/nested-status.yml"
+
+  printf 'task: x\nstatus: open\ngoal: it'"'"'s: odd\n' > "$d/apostrophe.yml"
+  printf 'task: x\nstatus: open\ngoal: '"'"'it'"''"'s: odd'"'"'\n' > "$d/apostrophe.want"
+  expect "[$rt] --fix: an apostrophe is doubled" 0 "Fixed: line 3" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/apostrophe.yml"
+  expect_file "[$rt] --fix: the apostrophe is written as two" "$d/apostrophe.yml" "$d/apostrophe.want"
+
+  # Three problem lines of three forms, with block scalars and quoted values around them that must stay as they are.
+  cp "$tmp/hint-all.yml" "$d/all.yml"
+  cat > "$d/all.want" <<'EOF'
+task: x
+status: open
+goal: 'a: b'
+next:
+  - 'fix the loop, see issue #123 for the expected behaviour'
+  - 'fix the bug: it fails on empty input'
+commands:
+  - |
+    keep: this #as is
+  - "quoted: kept # too"
+decisions:
+  - what: use A
+    why: simpler
+refs:
+  - path: a/b
+    note: n
+EOF
+  expect "[$rt] --fix: three forms in one run" 0 "Fixed: lines 3,5,6" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/all.yml"
+  expect_file "[$rt] --fix: only the reported lines change" "$d/all.yml" "$d/all.want"
+
+  # A mapping item of decisions: only the value after the key is quoted.
+  printf 'task: x\nstatus: open\ndecisions:\n  - what: use A: the simple one\n    why: simpler\n' > "$d/mapping.yml"
+  printf 'task: x\nstatus: open\ndecisions:\n  - what: '"'"'use A: the simple one'"'"'\n    why: simpler\n' > "$d/mapping.want"
+  expect "[$rt] --fix: a value under a mapping item" 0 "Fixed: line 4" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/mapping.yml"
+  expect_file "[$rt] --fix: the key of a mapping item is kept" "$d/mapping.yml" "$d/mapping.want"
+
+  # An archive file has the same keys, and no header.
+  printf 'done:\n  - finished: one\n' > "$d/archive.yml"
+  expect "[$rt] --fix: an archive item" 0 "Fixed: line 2" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/archive.yml"
+
+  # A plain value that goes on over a second line cannot be fixed on its first line alone: put the memo back.
+  printf 'task: x\nstatus: open\ngoal: a: b\n  and it goes on\n' > "$d/wrapped.yml"
+  cp "$d/wrapped.yml" "$d/wrapped.want"
+  expect "[$rt] --fix: a wrapped value is not fixed" 1 "Fix: not applied" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/wrapped.yml"
+  expect_file "[$rt] --fix: a fix that does not make the check pass leaves the memo as it was" "$d/wrapped.yml" "$d/wrapped.want"
+
+  # Nothing to fix: a memo that passes is not touched, and says nothing about a fix.
+  cp "$tmp/valid.yml" "$d/valid.yml"
+  expect_lacks "[$rt] --fix: a valid memo gets no fix" 0 "Fixed" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/valid.yml"
+  expect_file "[$rt] --fix: a valid memo is not touched" "$d/valid.yml" "$tmp/valid.yml"
+
+  # A failure that the line scan does not report (a list item that is a boolean) stays a plain failure.
+  cp "$tmp/bool-item.yml" "$d/bool.yml"
+  expect "[$rt] --fix: a failure without a reported line is left" 1 "commands[0]" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/bool.yml"
+  expect_file "[$rt] --fix: that memo is not touched" "$d/bool.yml" "$tmp/bool-item.yml"
+}
+
+if command -v ruby >/dev/null 2>&1; then
+  run_fix_cases ruby
+fi
+if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import yaml' >/dev/null 2>&1; then
+  run_fix_cases python
+fi
+
+# Without a YAML runtime the result cannot be checked, so nothing is changed.
+cp "$tmp/syntax-error.yml" "$tmp/fix-none.yml"
+expect "no runtime: --fix does not change the memo" 3 "NOT CHECKED" -- env RESUME_MEMO_YAML=none "$check" --fix "$tmp/fix-none.yml"
+expect_file "no runtime: --fix leaves the file as it was" "$tmp/fix-none.yml" "$tmp/syntax-error.yml"
+expect "--fix: missing file" 64 "usage" -- "$check" --fix "$tmp/does-not-exist.yml"
+
+# Clock times: a memo with a time of day gets one hint with the current time, so a time written from a guess
+# can be compared with it. RESUME_MEMO_NOW replaces `date` for the test.
+now='2026-12-16 09:52'
+printf 'task: x\ncreated: 2026-12-16 09:30\nstatus: open\nin_progress:\n  - started at 09:10, state at 10:05\n' > "$tmp/times.yml"
+expect "clock: a time in the memo gets a hint with the current time" 0 "Hint: clock times at lines 2,5 (now: $now)" -- env RESUME_MEMO_NOW="$now" "$check" "$tmp/times.yml"
+expect "clock: the hint says where the time should come from" 0 "date" -- env RESUME_MEMO_NOW="$now" "$check" "$tmp/times.yml"
+expect_lacks "clock: no hint for a memo without a time" 0 "clock times" -- env RESUME_MEMO_NOW="$now" "$check" "$tmp/open-without-done.yml"
+printf 'task: x\nstatus: open\ngoal: see https://example.com:8080/a#b and ratio 1:2, id 12:345, v1.2:30x\n' > "$tmp/no-times.yml"
+printf 'task: x\ncreated: 2026-12-16 09:30\ngoal: a: b\n' > "$tmp/syntax-error-time.yml"
+expect_lacks "clock: a port, a ratio and a longer number are not times" 0 "clock times" -- env RESUME_MEMO_NOW="$now" "$check" "$tmp/no-times.yml"
+expect "clock: the hint does not change the exit code of a failed check" 1 "Hint: clock times at lines 2" -- env RESUME_MEMO_NOW="$now" "$check" "$tmp/syntax-error-time.yml"
+expect_lacks "clock: --keys prints no hint" 0 "clock times" -- env RESUME_MEMO_NOW="$now" "$check" --keys "$tmp/times.yml"
+expect_lacks "clock: --secrets-only prints no hint" 0 "clock times" -- env RESUME_MEMO_NOW="$now" "$check" --secrets-only "$tmp/times.yml"
+expect "clock: the hint is printed without a YAML runtime too" 3 "clock times at lines 2,5" -- env RESUME_MEMO_YAML=none RESUME_MEMO_NOW="$now" "$check" "$tmp/times.yml"
+expect "clock: the real clock is used when RESUME_MEMO_NOW is not set" 0 "(now: 20" -- "$check" "$tmp/times.yml"
+
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]

@@ -2,6 +2,8 @@
 # Check a resume memo right after writing it.
 #
 #   check-memo.sh <memo.yml>          load check, list-item check, secret scan
+#   check-memo.sh --fix <memo.yml>    the same, and first single-quote the plain values a failed check
+#                                     reports by line (see "Fix" below)
 #   check-memo.sh --keys <memo.yml>   print the top-level keys, comma-separated
 #   check-memo.sh --secrets-only <file>   secret scan only, for text that is not YAML
 #
@@ -33,6 +35,27 @@
 #   never the text of the line. It cannot see a wrong indent, a replaced range
 #   or a Python replacement slip.
 #
+# Fix (--fix)
+#   Only when the YAML check fails and the line scan reports lines. Each reported
+#   plain value is rewritten as a single-quoted string ("a: b" becomes 'a: b', an
+#   apostrophe is doubled; in "key: value" only the value is quoted, a list item is
+#   quoted whole). The result is kept only when the YAML check then passes; otherwise
+#   the file is put back exactly as it was and "Fix: not applied" is printed. A value that
+#   goes on over a second line therefore stays as it was. With no YAML runtime nothing is
+#   changed, since the result could not be checked. A reported line that holds a header value
+#   (task, status, created, cwd, branch, head: one-line values read line by line, where
+#   quoting could turn a trailing comment into part of the value) is never rewritten: nothing
+#   is changed and the output names the lines. Their hints say to reword the value, not to
+#   write a "|" block scalar. A " #" in a fixed value becomes part of the text, and the output
+#   says so. The file on disk differs from what the writer wrote on the fixed lines, so it
+#   must be read again before the next edit.
+#
+# Clock times (a Hint, never changes the exit code)
+#   When the file has a time of day (HH:MM) on some line, one hint prints those line
+#   numbers and the current time: a time written from a feel for elapsed time is often
+#   off, and the current time next to it shows that at once. RESUME_MEMO_NOW replaces
+#   `date '+%F %H:%M'` (for the tests).
+#
 # The same script checks an archive file (no header keys, no status).
 #
 # Environment (mainly for the tests)
@@ -44,16 +67,20 @@
 set -u
 
 mode=check
+fix=0
 if [ "${1:-}" = "--keys" ]; then
   mode=keys
   shift
 elif [ "${1:-}" = "--secrets-only" ]; then
   mode=secrets
   shift
+elif [ "${1:-}" = "--fix" ]; then
+  fix=1
+  shift
 fi
 file="${1:-}"
 if [ -z "$file" ] || [ ! -f "$file" ]; then
-  echo "usage: check-memo.sh [--keys|--secrets-only] <memo.yml>" >&2
+  echo "usage: check-memo.sh [--keys|--secrets-only|--fix] <memo.yml>" >&2
   exit 64
 fi
 
@@ -62,6 +89,10 @@ py="${RESUME_MEMO_PYTHON:-python3}"
 # Keys whose value is a list of plain items. The other list keys (decisions,
 # observations, failed, refs) hold mappings by design, so they are not checked.
 list_keys="done in_progress next open_questions commands user_instructions"
+# The one-line header values of a memo (the first six keys of the template). They are read line by
+# line (grep '^status: open', the session-start hook prints the lines), so --fix leaves them alone
+# and their hints do not advise a "|" block scalar.
+header_keys="task status created cwd branch head"
 
 ruby_check() {
   # shellcheck disable=SC2086
@@ -177,7 +208,7 @@ with open(sys.argv[1], encoding="utf-8") as f:
 # a comment line does not end anything. Bytes are compared (LC_ALL=C), so the
 # text can be in any encoding. It prints the line number and the form, not the line.
 scan_hints() {
-  LC_ALL=C awk -v keys="$list_keys" '
+  LC_ALL=C awk -v keys="$list_keys" -v headers="$header_keys" '
     function indent_of(s) { match(s, /^ */); return RLENGTH }
     function hint(t) { printf "Hint: line %d: %s\n", NR, t }
     # index of the quote that closes the string opened before position i, or 0
@@ -225,14 +256,19 @@ scan_hints() {
       if (c == "#") h = 1
       else if (match(v, /[ \t]#/)) h = RSTART + 1
       body = h ? substr(v, 1, h - 1) : v
-      if (h) hint(t_hash)
-      if (body ~ /:([ \t]|$)/) hint(t_colon)
+      if (h) hint(hdr ? t_hash_hdr : t_hash)
+      if (body ~ /:([ \t]|$)/) hint(hdr ? t_colon_hdr : t_colon)
     }
     BEGIN {
       dq = sprintf("%c", 34); sq = sprintf("%c", 39)
       t_colon = "a plain value contains \": \" (or ends with \":\"). YAML reads it as a nested mapping or stops with a syntax error. Write the value as a \"|\" block scalar."
       t_hash = "a plain value contains \" #\". YAML reads the rest of the line as a comment and drops it. Write the value as a \"|\" block scalar."
       t_label = "a plain list item starts with a label followed by \":\". YAML reads the item as a mapping, not as a string. Write the item as \"- |\"."
+      # A header value stays on one line: a "|" block scalar would leave the line without the value.
+      t_colon_hdr = "a plain value contains \": \" (or ends with \":\"). YAML reads it as a nested mapping or stops with a syntax error. This is a one-line header value: reword it so that it has no \": \". Do not write it as a \"|\" block scalar."
+      t_hash_hdr = "a plain value contains \" #\". YAML reads the rest of the line as a comment and drops it. This is a one-line header value: delete the comment or reword the value. Do not write it as a \"|\" block scalar."
+      n = split(headers, hk, " ")
+      for (i = 1; i <= n; i++) header[hk[i]] = 1
       item_ind = -1
     }
     {
@@ -260,10 +296,12 @@ scan_hints() {
         col += 1 + RLENGTH
         r = substr(rest, RLENGTH + 1)
       }
+      hdr = 0
       if (ind == 0 && !isitem) {
         k = r
         sub(/:.*/, "", k)
         in_list_key = (index(" " keys " ", " " k " ") > 0)
+        hdr = (k in header)
         item_ind = -1
       }
       top = 0
@@ -284,6 +322,110 @@ scan_hints() {
       }
     }
   ' "$file"
+}
+
+run_yaml_check() {
+  case "$runtime" in
+    ruby) ruby_check ;;
+    python) python_check ;;
+  esac
+}
+
+# The reported lines as "N:form" pairs, comma-separated. A line with several hints
+# gets one pair: "label" (the whole item is the value) wins over "plain".
+fix_spec() {
+  printf '%s\n' "$1" | awk '
+    /^Hint: line [0-9]+:/ {
+      n = $3; sub(/:$/, "", n)
+      f = index($0, "starts with a label") ? "label" : "plain"
+      if (form[n] != "label") form[n] = f
+      if (!(n in seen)) { seen[n] = 1; order[++cnt] = n }
+    }
+    END { for (i = 1; i <= cnt; i++) printf "%s%s:%s", (i > 1 ? "," : ""), order[i], form[order[i]] }
+  '
+}
+
+# The file with the lines of <spec> rewritten; the other lines are copied as they are.
+fix_lines() {
+  LC_ALL=C awk -v spec="$1" -v headers="$header_keys" '
+    BEGIN {
+      dq = sprintf("%c", 34); sq = sprintf("%c", 39)
+      n = split(spec, parts, ",")
+      for (i = 1; i <= n; i++) { split(parts[i], kv, ":"); form[kv[1]] = kv[2] }
+      # A reported line with a header key is never rewritten: the line number goes to stderr
+      # and the line is copied as it is.
+      n = split(headers, hk, " ")
+      for (i = 1; i <= n; i++) header[hk[i]] = 1
+    }
+    {
+      if (!(NR in form)) { print; next }
+      line = $0; cr = ""
+      if (line ~ /\r$/) { cr = "\r"; sub(/\r$/, "", line) }
+      match(line, /^[ \t]*(-[ \t]+)*/)
+      prefix = substr(line, 1, RLENGTH); rest = substr(line, RLENGTH + 1)
+      key = ""; val = rest
+      c = substr(rest, 1, 1)
+      if (form[NR] != "label" && c != dq && c != sq && index(" #[{|>&*!%@`,?-:", c) == 0 && match(rest, /^[^:]*:([ \t]+|$)/)) {
+        key = substr(rest, 1, RLENGTH); val = substr(rest, RLENGTH + 1)
+      }
+      if (prefix == "" && key != "") {
+        k = key; sub(/:.*/, "", k)
+        if (k in header) { print NR > "/dev/stderr"; print $0; next }
+      }
+      sub(/[ \t]+$/, "", val)
+      gsub(sq, sq sq, val)
+      print prefix key sq val sq cr
+    }
+  ' "$file"
+}
+
+fix_note=""
+# Quote the reported plain values and keep the result only when the check then passes.
+apply_fix() {
+  local hints spec backup candidate out status lines refused
+  hints=$(scan_hints)
+  [ -n "$hints" ] || return 0
+  spec=$(fix_spec "$hints")
+  lines=$(printf '%s' "$spec" | tr ',' '\n' | sed 's/:.*//' | paste -sd, -)
+  backup=$(mktemp)
+  candidate=$(mktemp)
+  cp "$file" "$backup"
+  refused=$(fix_lines "$spec" 2>&1 > "$candidate" | paste -sd, -)
+  if [ -n "$refused" ]; then
+    # A header value with a ": " or " #" is a one-line value read line by line, and quoting could turn a trailing
+    # comment into part of it: leave the wording to the writer.
+    fix_note="Fix: not applied. Line(s) $refused hold a header value (${header_keys// /, }). Fix it by hand: reword the value so that it has no \": \" and no \" #\", and keep it on one line, not as a | block scalar. Nothing was changed."
+    rm -f "$backup" "$candidate"
+    return 0
+  fi
+  cat "$candidate" > "$file"
+  out=$(run_yaml_check)
+  status=$?
+  if [ "$status" -eq 0 ]; then
+    yaml_out="$out"
+    yaml_status=0
+    case "$lines" in
+      *,*) fix_note="Fixed: lines $lines. The plain values on them are now single-quoted." ;;
+      *) fix_note="Fixed: line $lines. The plain value on it is now single-quoted." ;;
+    esac
+    case "$hints" in
+      *'contains " #"'*) fix_note="$fix_note A \" #\" in a fixed value is kept as text, not read as a comment: take it out by hand if it was meant as one." ;;
+    esac
+    fix_note="$fix_note The file on disk differs from what you wrote there: read it again before you edit it."
+  else
+    cat "$backup" > "$file"
+    fix_note="Fix: not applied. Quoting line(s) $lines did not make the check pass, so the memo is as you wrote it. Fix it by hand."
+  fi
+  rm -f "$backup" "$candidate"
+}
+
+# One hint when the file has a time of day (HH:MM): the line numbers and the current time.
+clock_hint() {
+  local lines now
+  lines=$(LC_ALL=C grep -n -E '(^|[^0-9:.])([01]?[0-9]|2[0-3]):[0-5][0-9]([^0-9]|$)' "$file" | cut -d: -f1 | paste -sd, -)
+  [ -n "$lines" ] || return 0
+  now="${RESUME_MEMO_NOW:-$(date '+%F %H:%M')}"
+  echo "Hint: clock times at lines $lines (now: $now). A time written from a feel for elapsed time is often off: take it from \`date\`, or write no time."
 }
 
 runtime="${RESUME_MEMO_YAML:-auto}"
@@ -316,6 +458,10 @@ case "$runtime" in
 esac
 if [ "$yaml_status" -ne 0 ] && [ "$yaml_status" -ne 3 ]; then
   yaml_status=1
+fi
+# --fix runs only on a memo whose check failed, and never without a runtime to check the result with.
+if [ "$fix" -eq 1 ] && [ "$yaml_status" -eq 1 ]; then
+  apply_fix
 fi
 
 secret_hits=""
@@ -353,6 +499,8 @@ esac
 if [ "$yaml_status" -eq 1 ] || [ "${RESUME_MEMO_HINTS:-}" = always ]; then
   scan_hints
 fi
+[ -z "$fix_note" ] || printf '%s\n' "$fix_note"
+clock_hint
 
 # Count the top-level items under "done:" in an open memo. The first "- " line
 # under the key sets the item indent, and only "- " lines at that indent count:
