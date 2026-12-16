@@ -129,8 +129,10 @@ A restore reads the whole memo, so a finished item costs tokens in every restore
 Run the check before the closing message. A memo reads fine as text, so a mistake is invisible right after writing.
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/check-memo.sh" <memo path>
+"${CLAUDE_PLUGIN_ROOT}/scripts/check-memo.sh" --fix <memo path>
 ```
+
+`--fix` single-quotes the plain values that a failed check reports (a `: ` or ` #` in a value, a label followed by `: ` at the start of a list item) and keeps the result only when the check then passes. When the output says `Fixed:`, the file on disk differs from what you wrote on those lines: read it again before you edit it. `Fix: not applied` means the memo is as you wrote it and has to be fixed by hand (see exit code 1).
 
 Exit codes:
 
@@ -140,6 +142,8 @@ Exit codes:
 - 3: neither ruby nor python3 with PyYAML is available, so the YAML was not checked.
 
 A line that starts with `Note:` does not change the exit code. `Note: done: holds N item(s)` means an open memo still has finished items under `done`: move them to the archive. Run the check on the archive file too, whenever you wrote or changed it.
+
+A line `Hint: clock times at lines …` does not change the exit code either. It names the lines that hold a time of day and prints the current time. Compare each time on those lines with it: a time written from a feel for elapsed time is often off. Replace such a time with the value of `date`, or write no time.
 
 If the exit code is 1, read `${CLAUDE_PLUGIN_ROOT}/skills/resume-memo/references/check-fixes.md` for how to fix each message, then run the check again.
 

@@ -2,6 +2,8 @@
 
 Moved here verbatim from "Check after writing" in SKILL.md. Read it when `check-memo.sh` exits 1.
 
+`--fix` has already single-quoted the plain values that the line scan reported, when that made the check pass. Exit 1 after `--fix` means it could not (the output says `Fix: not applied`: for example a value that goes on over a second line), or the failure is not one that the scan reports (a list item that is a boolean, a wrong indent). Fix those by hand:
+
 Fixing exit 1:
 
 - A syntax error points at a line. The value on it contains `: `, or starts with a symbol. Rewrite that value as a `|` block scalar and run the check again. Only the first error is reported, so repeat until the exit code is 0.
