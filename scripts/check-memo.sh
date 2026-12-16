@@ -43,10 +43,12 @@
 #   the file is put back exactly as it was and "Fix: not applied" is printed. A value that
 #   goes on over a second line therefore stays as it was. With no YAML runtime nothing is
 #   changed, since the result could not be checked. A reported line that holds a header value
-#   (status, created, cwd, branch, head: read by their exact text) is never rewritten: nothing
-#   is changed and the output names the lines. A " #" in a fixed value becomes part of the
-#   text, and the output says so. The file on disk differs from what the writer wrote on the
-#   fixed lines, so it must be read again before the next edit.
+#   (task, status, created, cwd, branch, head: one-line values read line by line, where
+#   quoting could turn a trailing comment into part of the value) is never rewritten: nothing
+#   is changed and the output names the lines. Their hints say to reword the value, not to
+#   write a "|" block scalar. A " #" in a fixed value becomes part of the text, and the output
+#   says so. The file on disk differs from what the writer wrote on the fixed lines, so it
+#   must be read again before the next edit.
 #
 # Clock times (a Hint, never changes the exit code)
 #   When the file has a time of day (HH:MM) on some line, one hint prints those line
@@ -87,6 +89,10 @@ py="${RESUME_MEMO_PYTHON:-python3}"
 # Keys whose value is a list of plain items. The other list keys (decisions,
 # observations, failed, refs) hold mappings by design, so they are not checked.
 list_keys="done in_progress next open_questions commands user_instructions"
+# The one-line header values of a memo (the first six keys of the template). They are read line by
+# line (grep '^status: open', the session-start hook prints the lines), so --fix leaves them alone
+# and their hints do not advise a "|" block scalar.
+header_keys="task status created cwd branch head"
 
 ruby_check() {
   # shellcheck disable=SC2086
@@ -202,7 +208,7 @@ with open(sys.argv[1], encoding="utf-8") as f:
 # a comment line does not end anything. Bytes are compared (LC_ALL=C), so the
 # text can be in any encoding. It prints the line number and the form, not the line.
 scan_hints() {
-  LC_ALL=C awk -v keys="$list_keys" '
+  LC_ALL=C awk -v keys="$list_keys" -v headers="$header_keys" '
     function indent_of(s) { match(s, /^ */); return RLENGTH }
     function hint(t) { printf "Hint: line %d: %s\n", NR, t }
     # index of the quote that closes the string opened before position i, or 0
@@ -250,14 +256,19 @@ scan_hints() {
       if (c == "#") h = 1
       else if (match(v, /[ \t]#/)) h = RSTART + 1
       body = h ? substr(v, 1, h - 1) : v
-      if (h) hint(t_hash)
-      if (body ~ /:([ \t]|$)/) hint(t_colon)
+      if (h) hint(hdr ? t_hash_hdr : t_hash)
+      if (body ~ /:([ \t]|$)/) hint(hdr ? t_colon_hdr : t_colon)
     }
     BEGIN {
       dq = sprintf("%c", 34); sq = sprintf("%c", 39)
       t_colon = "a plain value contains \": \" (or ends with \":\"). YAML reads it as a nested mapping or stops with a syntax error. Write the value as a \"|\" block scalar."
       t_hash = "a plain value contains \" #\". YAML reads the rest of the line as a comment and drops it. Write the value as a \"|\" block scalar."
       t_label = "a plain list item starts with a label followed by \":\". YAML reads the item as a mapping, not as a string. Write the item as \"- |\"."
+      # A header value stays on one line: a "|" block scalar would leave the line without the value.
+      t_colon_hdr = "a plain value contains \": \" (or ends with \":\"). YAML reads it as a nested mapping or stops with a syntax error. This is a one-line header value: reword it so that it has no \": \". Do not write it as a \"|\" block scalar."
+      t_hash_hdr = "a plain value contains \" #\". YAML reads the rest of the line as a comment and drops it. This is a one-line header value: delete the comment or reword the value. Do not write it as a \"|\" block scalar."
+      n = split(headers, hk, " ")
+      for (i = 1; i <= n; i++) header[hk[i]] = 1
       item_ind = -1
     }
     {
@@ -285,10 +296,12 @@ scan_hints() {
         col += 1 + RLENGTH
         r = substr(rest, RLENGTH + 1)
       }
+      hdr = 0
       if (ind == 0 && !isitem) {
         k = r
         sub(/:.*/, "", k)
         in_list_key = (index(" " keys " ", " " k " ") > 0)
+        hdr = (k in header)
         item_ind = -1
       }
       top = 0
@@ -334,14 +347,14 @@ fix_spec() {
 
 # The file with the lines of <spec> rewritten; the other lines are copied as they are.
 fix_lines() {
-  LC_ALL=C awk -v spec="$1" '
+  LC_ALL=C awk -v spec="$1" -v headers="$header_keys" '
     BEGIN {
       dq = sprintf("%c", 34); sq = sprintf("%c", 39)
       n = split(spec, parts, ",")
       for (i = 1; i <= n; i++) { split(parts[i], kv, ":"); form[kv[1]] = kv[2] }
-      # Values the memo format reads by their exact text (status decides the done: note). A reported line
-      # here is never rewritten: the line number goes to stderr and the line is copied as it is.
-      n = split("status created cwd branch head", hk, " ")
+      # A reported line with a header key is never rewritten: the line number goes to stderr
+      # and the line is copied as it is.
+      n = split(headers, hk, " ")
       for (i = 1; i <= n; i++) header[hk[i]] = 1
     }
     {
@@ -379,8 +392,9 @@ apply_fix() {
   cp "$file" "$backup"
   refused=$(fix_lines "$spec" 2>&1 > "$candidate" | paste -sd, -)
   if [ -n "$refused" ]; then
-    # A header value (status, created, ...) with a ": " or " #" is read by its exact text: leave it to the writer.
-    fix_note="Fix: not applied. Line(s) $refused hold a header value (status, created, cwd, branch or head). Fix it by hand, and keep it a plain value, not a | block scalar, because these lines are read as written. Nothing was changed."
+    # A header value with a ": " or " #" is a one-line value read line by line, and quoting could turn a trailing
+    # comment into part of it: leave the wording to the writer.
+    fix_note="Fix: not applied. Line(s) $refused hold a header value (${header_keys// /, }). Fix it by hand: reword the value so that it has no \": \" and no \" #\", and keep it on one line, not as a | block scalar. Nothing was changed."
     rm -f "$backup" "$candidate"
     return 0
   fi

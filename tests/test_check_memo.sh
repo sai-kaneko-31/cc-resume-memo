@@ -324,7 +324,17 @@ run_fix_cases() {
   expect "[$rt] --fix: a header value with ' #' is not rewritten" 1 "Fix: not applied. Line(s) 2 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
   expect_file "[$rt] --fix: the header line is left as it was" "$d/header-hash.yml" "$d/header-hash.want"
   # The check's own advice (a | block scalar) would break a header line, so the refusal has to say the opposite.
-  expect "[$rt] --fix: the refusal tells the writer to keep a header value plain" 1 "not a | block scalar" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
+  expect "[$rt] --fix: the refusal tells the writer to keep a header value on one line" 1 "not as a | block scalar" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
+  expect "[$rt] --fix: the refusal lists all six header keys" 1 "(task, status, created, cwd, branch, head)" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
+  # The hint of a header line must not advise a | block scalar (status: | would no longer match grep '^status: open');
+  # the hint of any other value still does.
+  printf 'task: fix a: b\nstatus: open\ngoal: fix a: b\n' > "$d/header-hint.yml"
+  expect "[$rt] hint: a header value with ' #' is told to drop the comment" 1 "This is a one-line header value: delete the comment or reword the value." -- env RESUME_MEMO_YAML="$rt" "$check" "$d/header-hash.yml"
+  expect "[$rt] hint: a header value is told to stay on one line" 1 "This is a one-line header value: reword it" -- env RESUME_MEMO_YAML="$rt" "$check" "$d/header-hint.yml"
+  expect "[$rt] hint: a plain goal still gets the block scalar advice" 1 "line 3: a plain value contains \": \" (or ends with \":\"). YAML reads it as a nested mapping or stops with a syntax error. Write the value" -- env RESUME_MEMO_YAML="$rt" "$check" "$d/header-hint.yml"
+  cp "$d/header-hint.yml" "$d/header-hint.want"
+  expect "[$rt] --fix: task is a header value too, so the goal line is not fixed either" 1 "Line(s) 1 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hint.yml"
+  expect_file "[$rt] --fix: nothing changed in that memo" "$d/header-hint.yml" "$d/header-hint.want"
   printf 'task: x\nstatus: open\ncwd: /a: b\ngoal: fix it: soon\n' > "$d/header-colon.yml"
   cp "$d/header-colon.yml" "$d/header-colon.want"
   expect "[$rt] --fix: a header value with ': ' is not rewritten, and the other lines stay too" 1 "Line(s) 3 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-colon.yml"
