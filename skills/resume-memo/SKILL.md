@@ -143,7 +143,7 @@ Exit codes:
 
 A line that starts with `Note:` does not change the exit code. `Note: done: holds N item(s)` means an open memo still has finished items under `done`: move them to the archive. Run the check on the archive file too, whenever you wrote or changed it.
 
-A line `Hint: clock times at lines …` does not change the exit code either. It names the lines that hold a time of day and prints the current time. Compare each time on those lines with it: a time written from a feel for elapsed time is often off. Replace such a time with the value of `date`, or write no time.
+A line `Hint: clock times at lines …` does not change the exit code either. It names the lines that hold a time of day and prints the current time. Compare each time on those lines with it, `created:` included: a time written from a feel for elapsed time is often off, and `created:` must be the time `date` printed when you wrote the memo. Replace such a time with the value of `date`, or write no time.
 
 If the exit code is 1, read `${CLAUDE_PLUGIN_ROOT}/skills/resume-memo/references/check-fixes.md` for how to fix each message, then run the check again.
 

@@ -42,8 +42,11 @@
 #   quoted whole). The result is kept only when the YAML check then passes; otherwise
 #   the file is put back exactly as it was and "Fix: not applied" is printed. A value that
 #   goes on over a second line therefore stays as it was. With no YAML runtime nothing is
-#   changed, since the result could not be checked. The file on disk differs from what the
-#   writer wrote on the fixed lines, so it must be read again before the next edit.
+#   changed, since the result could not be checked. A reported line that holds a header value
+#   (status, created, cwd, branch, head: read by their exact text) is never rewritten: nothing
+#   is changed and the output names the lines. A " #" in a fixed value becomes part of the
+#   text, and the output says so. The file on disk differs from what the writer wrote on the
+#   fixed lines, so it must be read again before the next edit.
 #
 # Clock times (a Hint, never changes the exit code)
 #   When the file has a time of day (HH:MM) on some line, one hint prints those line
@@ -336,6 +339,10 @@ fix_lines() {
       dq = sprintf("%c", 34); sq = sprintf("%c", 39)
       n = split(spec, parts, ",")
       for (i = 1; i <= n; i++) { split(parts[i], kv, ":"); form[kv[1]] = kv[2] }
+      # Values the memo format reads by their exact text (status decides the done: note). A reported line
+      # here is never rewritten: the line number goes to stderr and the line is copied as it is.
+      n = split("status created cwd branch head", hk, " ")
+      for (i = 1; i <= n; i++) header[hk[i]] = 1
     }
     {
       if (!(NR in form)) { print; next }
@@ -348,6 +355,10 @@ fix_lines() {
       if (form[NR] != "label" && c != dq && c != sq && index(" #[{|>&*!%@`,?-:", c) == 0 && match(rest, /^[^:]*:([ \t]+|$)/)) {
         key = substr(rest, 1, RLENGTH); val = substr(rest, RLENGTH + 1)
       }
+      if (prefix == "" && key != "") {
+        k = key; sub(/:.*/, "", k)
+        if (k in header) { print NR > "/dev/stderr"; print $0; next }
+      }
       sub(/[ \t]+$/, "", val)
       gsub(sq, sq sq, val)
       print prefix key sq val sq cr
@@ -358,7 +369,7 @@ fix_lines() {
 fix_note=""
 # Quote the reported plain values and keep the result only when the check then passes.
 apply_fix() {
-  local hints spec backup candidate out status lines
+  local hints spec backup candidate out status lines refused
   hints=$(scan_hints)
   [ -n "$hints" ] || return 0
   spec=$(fix_spec "$hints")
@@ -366,7 +377,13 @@ apply_fix() {
   backup=$(mktemp)
   candidate=$(mktemp)
   cp "$file" "$backup"
-  fix_lines "$spec" > "$candidate"
+  refused=$(fix_lines "$spec" 2>&1 > "$candidate" | paste -sd, -)
+  if [ -n "$refused" ]; then
+    # A header value (status, created, ...) with a ": " or " #" is read by its exact text: leave it to the writer.
+    fix_note="Fix: not applied. Line(s) $refused hold a header value (status, created, cwd, branch or head). Fix it by hand; nothing was changed."
+    rm -f "$backup" "$candidate"
+    return 0
+  fi
   cat "$candidate" > "$file"
   out=$(run_yaml_check)
   status=$?
@@ -376,6 +393,9 @@ apply_fix() {
     case "$lines" in
       *,*) fix_note="Fixed: lines $lines. The plain values on them are now single-quoted." ;;
       *) fix_note="Fixed: line $lines. The plain value on it is now single-quoted." ;;
+    esac
+    case "$hints" in
+      *'contains " #"'*) fix_note="$fix_note A \" #\" in a fixed value is kept as text, not read as a comment: take it out by hand if it was meant as one." ;;
     esac
     fix_note="$fix_note The file on disk differs from what you wrote there: read it again before you edit it."
   else

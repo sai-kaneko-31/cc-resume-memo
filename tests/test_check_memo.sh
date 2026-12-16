@@ -313,6 +313,24 @@ run_fix_cases() {
   expect "[$rt] --fix: ' #' in a plain list item" 0 "Fixed: line 4" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/hash.yml"
   expect_file "[$rt] --fix: the text after ' #' is kept" "$d/hash.yml" "$d/hash.want"
 
+  # A " #" that becomes text is said so, because the writer may have meant a comment. A ": " alone is not announced.
+  printf 'task: x\nstatus: open\nnext:\n  - see issue #123 for details\n' > "$d/hash2.yml"
+  printf 'task: x\nstatus: open\ngoal: fix it: soon\n' > "$d/colon2.yml"
+  expect_lacks "[$rt] --fix: a ': ' fix does not talk about ' #'" 0 "kept as text" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/colon2.yml"
+  expect "[$rt] --fix: a ' #' kept as text is announced" 0 "kept as text" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/hash2.yml"
+  # A header value is read by its exact text (status decides the done: note): never rewritten, whatever the form.
+  printf 'task: x\nstatus: open # keep\nnext:\n  - go on\n' > "$d/header-hash.yml"
+  cp "$d/header-hash.yml" "$d/header-hash.want"
+  expect "[$rt] --fix: a header value with ' #' is not rewritten" 1 "Fix: not applied. Line(s) 2 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-hash.yml"
+  expect_file "[$rt] --fix: the header line is left as it was" "$d/header-hash.yml" "$d/header-hash.want"
+  printf 'task: x\nstatus: open\ncwd: /a: b\ngoal: fix it: soon\n' > "$d/header-colon.yml"
+  cp "$d/header-colon.yml" "$d/header-colon.want"
+  expect "[$rt] --fix: a header value with ': ' is not rewritten, and the other lines stay too" 1 "Line(s) 3 hold a header value" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/header-colon.yml"
+  expect_file "[$rt] --fix: nothing in that memo changed" "$d/header-colon.yml" "$d/header-colon.want"
+  # The same key one level down (a mapping item) is not a header value.
+  printf 'task: x\nstatus: open\nrefs:\n  - status: done: yes\n    note: n\n' > "$d/nested-status.yml"
+  expect "[$rt] --fix: a nested key named status is fixed" 0 "Fixed: line 4" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/nested-status.yml"
+
   printf 'task: x\nstatus: open\ngoal: it'"'"'s: odd\n' > "$d/apostrophe.yml"
   printf 'task: x\nstatus: open\ngoal: '"'"'it'"''"'s: odd'"'"'\n' > "$d/apostrophe.want"
   expect "[$rt] --fix: an apostrophe is doubled" 0 "Fixed: line 3" -- env RESUME_MEMO_YAML="$rt" "$check" --fix "$d/apostrophe.yml"
