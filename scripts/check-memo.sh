@@ -66,9 +66,10 @@
 #   spread all over it, is named too. When an item is reported, the copy it was in is kept as
 #   .last-check/<memo file name>.before, to write the item back from, and the next check compares
 #   with the memo as it is now: each loss is reported once.
-#   Only a file with a "status:" line is a memo. A memo with secret-like text is never copied. A
-#   "status: done" memo is compared once more and its copies are deleted, except a .before copy
-#   that this last comparison just made. Copies whose memo no longer exists are deleted.
+#   Only a file with a "status:" line is a memo, or one that had the line at its last check. A memo
+#   with secret-like text is never copied. A "status: done" memo is compared once more and its copies
+#   are deleted, except a .before copy that this last comparison just made. Copies whose memo no
+#   longer exists are deleted.
 #
 # The same script checks an archive file (no header keys, no status).
 #
@@ -447,7 +448,8 @@ clock_hint() {
 
 # The items of memo $1 that are in neither memo $2 nor archive $3 (which may not exist), one per line:
 # "<key> <line in $1> <1 if the key itself is gone, else 0>". A key outside $kept_keys counts only
-# when it is gone from $2.
+# when it is gone from $2, and a header key then counts whatever its value is: a short value such as
+# "main" is easily found somewhere else.
 # Items are read from the parse tree, not from loaded values, so a date or a number is compared as it is written.
 ruby_dropped() {
   ruby -ryaml -rset -e '
@@ -485,7 +487,11 @@ ruby_dropped() {
     texts = (now + archive).map(&:last)
     exact = texts.to_set
     pool = nil
-    items(entries(ARGV[0])).each do |key, line, t|
+    before = entries(ARGV[0])
+    before.each do |k, _|
+      puts "#{k.value} #{k.start_line + 1} 1" if HEADERS.include?(k.value) && !keys.include?(k.value)
+    end
+    items(before).each do |key, line, t|
       next if exact.include?(t) || (keys.include?(key) && !KEPT.include?(key))
       pool ||= texts.map { |x| pieces(x) }
       mine = pieces(t)
@@ -533,7 +539,11 @@ keys = {k.value for k, _ in memo}
 texts = [t for _, _, t in now + archive]
 exact = set(texts)
 pool = None
-for key, line, t in items(entries(sys.argv[1])):
+before = entries(sys.argv[1])
+for k, _ in before:
+    if k.value in headers and k.value not in keys:
+        print(k.value, k.start_mark.line + 1, 1)
+for key, line, t in items(before):
     if t in exact or (key in keys and key not in kept):
         continue
     if pool is None:
@@ -549,11 +559,12 @@ for key, line, t in items(entries(sys.argv[1])):
 # Prints a Note when an item was dropped. Runs only for a memo that passed.
 note_dropped() {
   local dir name copies last dropped where count f
-  grep -q '^status:' "$file" || return 0
   dir=$(dirname "$file")
   name=$(basename "$file")
   copies="$dir/.last-check"
   last="$copies/$name"
+  # Only a memo has a status line. A file with a copy was a memo at its last check and has lost the line.
+  grep -q '^status:' "$file" || [ -f "$last" ] || return 0
   # The copies hold what the memos hold, so they go when the memo goes.
   for f in "$copies"/*; do
     [ -f "$f" ] || continue
@@ -569,7 +580,8 @@ note_dropped() {
     count=$(printf '%s\n' "$dropped" | wc -l | tr -d ' ')
     where=$(printf '%s\n' "$dropped" | awk '
       !($1 in lines) { order[++n] = $1 }
-      { lines[$1] = ($1 in lines) ? lines[$1] ", " $2 : $2; many[$1]++; gone[$1] = $3 }
+      # Not "lines[$1] = ($1 in lines) ? ...": mawk creates the element before it tests it.
+      { lines[$1] = lines[$1] (many[$1]++ ? ", " : "") $2; gone[$1] = $3 }
       END {
         for (i = 1; i <= n; i++) {
           k = order[i]

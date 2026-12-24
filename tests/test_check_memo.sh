@@ -497,6 +497,19 @@ EOF
   expect "$rt dropped: an emptied key is not reported as gone" 0 \
     "Note: 1 item(s) of the last checked version are in neither this memo nor its archive: observations (line 13)." -- "${run[@]}"
 
+  # A header line is named when it is gone, also when its value is somewhere else in the memo.
+  { printf 'branch: main\n'; full; printf 'refs:\n  - note: merged into main\n'; } > "$m"
+  "${run[@]}" > /dev/null 2>&1
+  { full; printf 'refs:\n  - note: merged into main\n'; } | sed '/^created:/d' > "$m"
+  expect "$rt dropped: a header line that is gone is named" 0 \
+    "Note: 2 item(s) of the last checked version are in neither this memo nor its archive: branch (line 1; the whole key is gone), created (line 3; the whole key is gone)." -- "${run[@]}"
+  full > "$m"
+  "${run[@]}" > /dev/null 2>&1
+  full | sed '/^status:/d' > "$m"
+  expect "$rt dropped: a lost status line is named" 0 \
+    "Note: 1 item(s) of the last checked version are in neither this memo nor its archive: status (line 3; the whole key is gone)." -- "${run[@]}"
+  expect_file "$rt dropped: the version with the status line is kept" "$last.before" "$tmp/full.yml"
+
   # Moved to the archive, or reworded.
   full > "$m"
   "${run[@]}" > /dev/null 2>&1
