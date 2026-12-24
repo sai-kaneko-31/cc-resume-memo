@@ -60,11 +60,12 @@
 #   A memo that passes (exit 0) is copied to .last-check/<memo file name>, in a directory next to it.
 #   The next passing check compares the memo with that copy and names what is in neither the memo nor
 #   its archive, by key and line in the copy: each item of the keys in $kept_keys, and any other key
-#   that is gone as a whole. It never prints the text. An item counts as still there when at least
-#   half of its text (as 4-character pieces) is in one item of the memo or the archive, so an item
-#   that was shortened or reworded by more than half is named too. When an item is reported, the copy
-#   it was in is kept as .last-check/<memo file name>.before, to write the item back from, and the
-#   next check compares with the memo as it is now: each loss is reported once.
+#   that is gone as a whole (a key with nothing in it is still there). It never prints the text. An
+#   item counts as still there when at least half of its 4-character pieces are in one item of the
+#   memo or the archive, so an item that was shortened to less than half, or that has small changes
+#   spread all over it, is named too. When an item is reported, the copy it was in is kept as
+#   .last-check/<memo file name>.before, to write the item back from, and the next check compares
+#   with the memo as it is now: each loss is reported once.
 #   Only a file with a "status:" line is a memo. A memo with secret-like text is never copied. A
 #   "status: done" memo is compared once more and its copies are deleted, except a .before copy
 #   that this last comparison just made. Copies whose memo no longer exists are deleted.
@@ -458,11 +459,13 @@ ruby_dropped() {
       kids = kids.each_slice(2).map(&:last) if n.is_a?(Psych::Nodes::Mapping)
       kids.map { |c| text(c) }.join(" ")
     end
-    def items(path)
+    def entries(path)
       root = Psych.parse(File.read(path, encoding: "UTF-8"))
       root = root && root.root
-      return [] unless root.is_a?(Psych::Nodes::Mapping)
-      root.children.each_slice(2).flat_map do |k, v|
+      root.is_a?(Psych::Nodes::Mapping) ? root.children.each_slice(2).to_a : []
+    end
+    def items(entries)
+      entries.flat_map do |k, v|
         next [] if HEADERS.include?(k.value)
         list = v.is_a?(Psych::Nodes::Sequence) ? v.children.map { |c| [c, c] } : [[k, v]]
         list.map { |at, n| [k.value, at.start_line + 1, text(n).gsub(/\s+/, " ").strip] }
@@ -471,17 +474,18 @@ ruby_dropped() {
     def pieces(t)
       t.size < 4 ? Set[t] : (0..t.size - 4).map { |i| t[i, 4] }.to_set
     end
-    now = items(ARGV[1])
+    memo = entries(ARGV[1])
+    now = items(memo)
     archive = begin
-      File.file?(ARGV[2]) ? items(ARGV[2]) : []
+      File.file?(ARGV[2]) ? items(entries(ARGV[2])) : []
     rescue StandardError, SyntaxError
       []
     end
-    keys = now.map(&:first).to_set
+    keys = memo.map { |k, _| k.value }.to_set
     texts = (now + archive).map(&:last)
     exact = texts.to_set
     pool = nil
-    items(ARGV[0]).each do |key, line, t|
+    items(entries(ARGV[0])).each do |key, line, t|
       next if exact.include?(t) || (keys.include?(key) && !KEPT.include?(key))
       pool ||= texts.map { |x| pieces(x) }
       mine = pieces(t)
@@ -502,13 +506,13 @@ def text(n):
     if isinstance(n, yaml.MappingNode):
         return " ".join(text(v) for _, v in n.value)
     return " ".join(text(c) for c in n.value)
-def items(path):
+def entries(path):
     with open(path, encoding="utf-8") as f:
         root = yaml.compose(f, Loader=yaml.SafeLoader)
+    return root.value if isinstance(root, yaml.MappingNode) else []
+def items(entries):
     out = []
-    if not isinstance(root, yaml.MappingNode):
-        return out
-    for k, v in root.value:
+    for k, v in entries:
         if k.value in headers:
             continue
         pairs = [(c, c) for c in v.value] if isinstance(v, yaml.SequenceNode) else [(k, v)]
@@ -519,16 +523,17 @@ def items(path):
     return out
 def pieces(t):
     return {t} if len(t) < 4 else {t[i:i + 4] for i in range(len(t) - 3)}
-now = items(sys.argv[2])
+memo = entries(sys.argv[2])
+now = items(memo)
 try:
-    archive = items(sys.argv[3]) if os.path.isfile(sys.argv[3]) else []
+    archive = items(entries(sys.argv[3])) if os.path.isfile(sys.argv[3]) else []
 except (yaml.YAMLError, OSError, ValueError):
     archive = []
-keys = {k for k, _, _ in now}
+keys = {k.value for k, _ in memo}
 texts = [t for _, _, t in now + archive]
 exact = set(texts)
 pool = None
-for key, line, t in items(sys.argv[1]):
+for key, line, t in items(entries(sys.argv[1])):
     if t in exact or (key in keys and key not in kept):
         continue
     if pool is None:

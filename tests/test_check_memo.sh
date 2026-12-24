@@ -490,6 +490,13 @@ EOF
   expect "$rt dropped: any key that is gone as a whole is named" 0 \
     "Note: 2 item(s) of the last checked version are in neither this memo nor its archive: refs (line 20; the whole key is gone), commands (line 23; the whole key is gone)." -- "${run[@]}"
 
+  # A key that is still there with nothing in it is not gone.
+  full > "$m"
+  "${run[@]}" > /dev/null 2>&1
+  full | sed 's/^in_progress:/in_progress: []/; /half done/d; s/^next:/next: []/; /write the test/d; /200000 rows/d' > "$m"
+  expect "$rt dropped: an emptied key is not reported as gone" 0 \
+    "Note: 1 item(s) of the last checked version are in neither this memo nor its archive: observations (line 13)." -- "${run[@]}"
+
   # Moved to the archive, or reworded.
   full > "$m"
   "${run[@]}" > /dev/null 2>&1
