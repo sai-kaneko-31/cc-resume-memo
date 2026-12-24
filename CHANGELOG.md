@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `check-memo.sh` names the items that a rewrite of a memo lost. A memo that passes the check is copied to `.last-check/<memo file name>`, in a directory next to it, and the next passing check compares the memo with that copy. One `Note:` names what is in neither the memo nor its archive, by key and line in the copy: each item of `decisions`, `observations`, `failed`, `open_questions` and `user_instructions`, and any other key that is gone as a whole. The text is not printed. An item counts as still there when at least half of its text is in one item of the memo or the archive, so an item that was shortened or reworded by more than half is named too. The copy with the lost items is kept as `.last-check/<memo file name>.before`, to write them back from. The exit code does not change. A memo with secret-like text is not copied, the copies of a finished or deleted memo are deleted, and nothing is compared without a YAML runtime. Before this, a replaced range or a shortened list still passed the check: only a comparison of `--keys` by hand showed a lost key, and nothing showed a lost item inside a key.
+
+### Changed
+
+- `skills/resume-memo/SKILL.md` runs the check before and after a partial edit, instead of comparing the output of `--keys` by hand. `--keys` still works.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

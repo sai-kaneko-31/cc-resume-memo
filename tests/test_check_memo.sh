@@ -427,5 +427,126 @@ expect_lacks "clock: --secrets-only prints no hint" 0 "clock times" -- env RESUM
 expect "clock: the hint is printed without a YAML runtime too" 3 "clock times at lines 2,5" -- env RESUME_MEMO_YAML=none RESUME_MEMO_NOW="$now" "$check" "$tmp/times.yml"
 expect "clock: the real clock is used when RESUME_MEMO_NOW is not set" 0 "(now: 20" -- "$check" "$tmp/times.yml"
 
+# Dropped items: a check that passes keeps a copy of the memo, and the next check names every item of that copy
+# that is in neither the memo nor its archive.
+dropped_tests() {
+  local rt="$1" d m a last run
+  d="$tmp/dropped-$rt"
+  m="$d/20260101-0000-app-x.yml"
+  a="$d/done/20260101-0000-app-x.yml"
+  last="$d/.last-check/20260101-0000-app-x.yml"
+  run=(env RESUME_MEMO_YAML="$rt" "$check" --fix "$m")
+  full() {
+    cat <<'EOF'
+task: x
+created: 2026-01-01
+status: open
+goal: export the orders as csv
+in_progress:
+  - the csv writer is half done
+decisions:
+  - what: use the streaming writer for the export
+    why: the full table does not fit in memory
+  - what: 出力の文字コードは BOM 付きの UTF-8 にする
+    why: 依頼主の表計算ソフトが BOM なしを文字化けさせる
+observations:
+  - fact: the export of 200000 rows took 41 seconds
+failed:
+  - tried: COPY TO with a local file
+    why: the database user has no file permission
+next:
+  - write the test for the empty table
+EOF
+  }
+  mkdir -p "$d/done"
+
+  full > "$m"
+  expect_lacks "$rt dropped: the first check has nothing to compare with" 0 "last checked version" -- "${run[@]}"
+  expect_file "$rt dropped: the first check keeps a copy" "$last" "$m"
+  expect_lacks "$rt dropped: an unchanged memo gets no note" 0 "last checked version" -- "${run[@]}"
+
+  # The range from in_progress to next was replaced: three keys went with it.
+  full | sed '/^decisions:/,/^    why: the database/d' > "$m"
+  expect "$rt dropped: keys that went with a replaced range are named" 0 \
+    "decisions (lines 8, 10; the whole key is gone), observations (line 13; the whole key is gone), failed (line 15; the whole key is gone)" -- "${run[@]}"
+  full > "$tmp/full.yml"
+  expect_file "$rt dropped: the earlier version is kept to write back from" "$last.before" "$tmp/full.yml"
+  expect_file "$rt dropped: the copy is the memo as it is now" "$last" "$m"
+  expect_lacks "$rt dropped: the note is printed once" 0 "last checked version" -- "${run[@]}"
+
+  # One item inside a key.
+  full > "$m"
+  "${run[@]}" > /dev/null 2>&1
+  full | sed '/BOM 付き/,/文字化け/d' > "$m"
+  expect "$rt dropped: one item inside a key is named" 0 "Note: 1 item(s) of the last checked version are in neither this memo nor its archive: decisions (line 10)." -- "${run[@]}"
+
+  # A step, a goal or a reference changes with the work: these keys are named only when the whole key is gone.
+  extra() { printf 'refs:\n  - path: app/export.rb:42\n    note: the writer\ncommands:\n  - bin/test export\n'; }
+  { full; extra; } > "$m"
+  "${run[@]}" > /dev/null 2>&1
+  { full; extra; } | sed 's/^goal: .*/goal: close the ticket/; s/^  - write the test .*/  - open a pull request/; s/^  - the csv writer .*/  - waiting for CI/; s/^  - bin.test export/  - make lint/' > "$m"
+  expect_lacks "$rt dropped: a finished step, a new goal and a new command are not dropped" 0 "last checked version" -- "${run[@]}"
+  full | sed 's/^  - write the test .*/  - open a pull request/' > "$m"
+  expect "$rt dropped: any key that is gone as a whole is named" 0 \
+    "Note: 2 item(s) of the last checked version are in neither this memo nor its archive: refs (line 20; the whole key is gone), commands (line 23; the whole key is gone)." -- "${run[@]}"
+
+  # Moved to the archive, or reworded.
+  full > "$m"
+  "${run[@]}" > /dev/null 2>&1
+  full | sed '/BOM 付き/,/文字化け/d; /half done/d; /^in_progress:/d' > "$m"
+  printf 'done:\n  - the csv writer is done\ndecisions:\n  - what: 出力の文字コードは BOM 付きの UTF-8 にする\n    why: 依頼主の表計算ソフトが BOM なしを文字化けさせる\n' > "$a"
+  expect_lacks "$rt dropped: an item in the archive is not dropped" 0 "last checked version" -- "${run[@]}"
+  sed 's/took 41 seconds/took 38 seconds after the index was added/' "$m" > "$m.new" && mv "$m.new" "$m"
+  expect_lacks "$rt dropped: a reworded item is not dropped" 0 "last checked version" -- "${run[@]}"
+  printf 'done: [\n' > "$a"
+  sed '/200000 rows/d; /^observations:/d' "$m" > "$m.new" && mv "$m.new" "$m"
+  expect "$rt dropped: an archive that does not load counts as empty" 0 "observations (line 9; the whole key is gone)" -- "${run[@]}"
+  rm -f "$a"
+
+  # A memo that fails the check, or that holds secret-like text, is not copied.
+  full > "$m"
+  "${run[@]}" > /dev/null 2>&1
+  printf 'task: x\nstatus: open\nnext:\n  - [\n' > "$m"
+  expect_lacks "$rt dropped: a memo that does not load is not compared" 1 "last checked version" -- "${run[@]}"
+  expect_file "$rt dropped: a memo that does not load does not replace the copy" "$last" "$tmp/full.yml"
+  { full | sed '/200000 rows/d; /^observations:/d'; printf 'refs:\n  - note: key AKIA%s\n' "$(printf 'A%.0s' {1..16})"; } > "$m"
+  expect_lacks "$rt dropped: a memo with secret-like text is not compared" 2 "last checked version" -- "${run[@]}"
+  expect_file "$rt dropped: a memo with secret-like text is not copied" "$last" "$tmp/full.yml"
+  full | sed '/200000 rows/d; /^observations:/d' > "$m"
+  expect "$rt dropped: the item is still named once the memo passes" 0 "observations (line 13; the whole key is gone)" -- "${run[@]}"
+
+  # A finished memo: compared once more, then nothing is kept.
+  full | sed 's/^status: open/status: done/' > "$m"
+  expect_lacks "$rt dropped: closing a memo gets no note" 0 "last checked version" -- "${run[@]}"
+  expect "$rt dropped: nothing is kept for a finished memo" 1 "" -- test -e "$last"
+  expect "$rt dropped: nor its earlier version" 1 "" -- test -e "$last.before"
+
+  # An archive and a file without a status line are not memos; a copy whose memo is gone is removed.
+  printf 'done:\n  - a finished step\n' > "$a"
+  env RESUME_MEMO_YAML="$rt" "$check" "$a" > /dev/null 2>&1
+  expect "$rt dropped: an archive is not copied" 1 "" -- test -e "$d/done/.last-check"
+  full > "$m"
+  "${run[@]}" > /dev/null 2>&1
+  full > "$d/20260102-0000-app-y.yml"
+  rm -f "$m"
+  env RESUME_MEMO_YAML="$rt" "$check" "$d/20260102-0000-app-y.yml" > /dev/null 2>&1
+  expect "$rt dropped: the copy of a deleted memo is removed" 1 "" -- test -e "$last"
+  expect "$rt dropped: the copy of the other memo stays" 0 "" -- test -e "$d/.last-check/20260102-0000-app-y.yml"
+
+  # --keys and --secrets-only keep nothing.
+  mkdir -p "$d/other"
+  full > "$d/other/z.yml"
+  env RESUME_MEMO_YAML="$rt" "$check" --keys "$d/other/z.yml" > /dev/null 2>&1
+  "$check" --secrets-only "$d/other/z.yml" > /dev/null 2>&1
+  expect "$rt dropped: --keys and --secrets-only keep no copy" 1 "" -- test -e "$d/other/.last-check"
+}
+if command -v ruby > /dev/null 2>&1; then dropped_tests ruby; else echo "SKIP dropped (ruby): not installed"; fi
+if "${RESUME_MEMO_PYTHON:-python3}" -c 'import yaml' > /dev/null 2>&1; then dropped_tests python; else echo "SKIP dropped (python): PyYAML not installed"; fi
+
+mkdir -p "$tmp/dropped-none"
+printf 'task: x\nstatus: open\nnext:\n  - a step\n' > "$tmp/dropped-none/m.yml"
+RESUME_MEMO_YAML=none "$check" "$tmp/dropped-none/m.yml" > /dev/null 2>&1
+expect "dropped: without a YAML runtime no copy is kept" 1 "" -- test -e "$tmp/dropped-none/.last-check"
+
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]

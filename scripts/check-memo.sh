@@ -56,6 +56,19 @@
 #   off, and the current time next to it shows that at once. RESUME_MEMO_NOW replaces
 #   `date '+%F %H:%M'` (for the tests).
 #
+# Dropped items (a Note, never changes the exit code)
+#   A memo that passes (exit 0) is copied to .last-check/<memo file name>, in a directory next to it.
+#   The next passing check compares the memo with that copy and names what is in neither the memo nor
+#   its archive, by key and line in the copy: each item of the keys in $kept_keys, and any other key
+#   that is gone as a whole. It never prints the text. An item counts as still there when at least
+#   half of its text (as 4-character pieces) is in one item of the memo or the archive, so an item
+#   that was shortened or reworded by more than half is named too. When an item is reported, the copy
+#   it was in is kept as .last-check/<memo file name>.before, to write the item back from, and the
+#   next check compares with the memo as it is now: each loss is reported once.
+#   Only a file with a "status:" line is a memo. A memo with secret-like text is never copied. A
+#   "status: done" memo is compared once more and its copies are deleted, except a .before copy
+#   that this last comparison just made. Copies whose memo no longer exists are deleted.
+#
 # The same script checks an archive file (no header keys, no status).
 #
 # Environment (mainly for the tests)
@@ -93,6 +106,9 @@ list_keys="done in_progress next open_questions commands user_instructions"
 # line (grep '^status: open', the session-start hook prints the lines), so --fix leaves them alone
 # and their hints do not advise a "|" block scalar.
 header_keys="task status created cwd branch head"
+# The keys whose items stay true while the work goes on, so a missing item is worth a look. Steps
+# (in_progress, next), refs, commands and the goal are replaced in normal use.
+kept_keys="decisions observations failed open_questions user_instructions"
 
 ruby_check() {
   # shellcheck disable=SC2086
@@ -428,6 +444,146 @@ clock_hint() {
   echo "Hint: clock times at lines $lines (now: $now). A time written from a feel for elapsed time is often off: take it from \`date\`, or write no time."
 }
 
+# The items of memo $1 that are in neither memo $2 nor archive $3 (which may not exist), one per line:
+# "<key> <line in $1> <1 if the key itself is gone, else 0>". A key outside $kept_keys counts only
+# when it is gone from $2.
+# Items are read from the parse tree, not from loaded values, so a date or a number is compared as it is written.
+ruby_dropped() {
+  ruby -ryaml -rset -e '
+    HEADERS = ARGV[3].split
+    KEPT = ARGV[4].split
+    def text(n)
+      return n.value if n.is_a?(Psych::Nodes::Scalar)
+      kids = n.children || []
+      kids = kids.each_slice(2).map(&:last) if n.is_a?(Psych::Nodes::Mapping)
+      kids.map { |c| text(c) }.join(" ")
+    end
+    def items(path)
+      root = Psych.parse(File.read(path, encoding: "UTF-8"))
+      root = root && root.root
+      return [] unless root.is_a?(Psych::Nodes::Mapping)
+      root.children.each_slice(2).flat_map do |k, v|
+        next [] if HEADERS.include?(k.value)
+        list = v.is_a?(Psych::Nodes::Sequence) ? v.children.map { |c| [c, c] } : [[k, v]]
+        list.map { |at, n| [k.value, at.start_line + 1, text(n).gsub(/\s+/, " ").strip] }
+      end.reject { |_, _, t| t.empty? }
+    end
+    def pieces(t)
+      t.size < 4 ? Set[t] : (0..t.size - 4).map { |i| t[i, 4] }.to_set
+    end
+    now = items(ARGV[1])
+    archive = begin
+      File.file?(ARGV[2]) ? items(ARGV[2]) : []
+    rescue StandardError, SyntaxError
+      []
+    end
+    keys = now.map(&:first).to_set
+    texts = (now + archive).map(&:last)
+    exact = texts.to_set
+    pool = nil
+    items(ARGV[0]).each do |key, line, t|
+      next if exact.include?(t) || (keys.include?(key) && !KEPT.include?(key))
+      pool ||= texts.map { |x| pieces(x) }
+      mine = pieces(t)
+      next if pool.any? { |other| mine.count { |x| other.include?(x) } * 2 >= mine.size }
+      puts "#{key} #{line} #{keys.include?(key) ? 0 : 1}"
+    end
+  ' "$1" "$2" "$3" "$header_keys" "$kept_keys"
+}
+
+python_dropped() {
+  PYTHONIOENCODING=utf-8 "$py" -c '
+import os, re, sys, yaml
+headers = sys.argv[4].split()
+kept = sys.argv[5].split()
+def text(n):
+    if isinstance(n, yaml.ScalarNode):
+        return n.value
+    if isinstance(n, yaml.MappingNode):
+        return " ".join(text(v) for _, v in n.value)
+    return " ".join(text(c) for c in n.value)
+def items(path):
+    with open(path, encoding="utf-8") as f:
+        root = yaml.compose(f, Loader=yaml.SafeLoader)
+    out = []
+    if not isinstance(root, yaml.MappingNode):
+        return out
+    for k, v in root.value:
+        if k.value in headers:
+            continue
+        pairs = [(c, c) for c in v.value] if isinstance(v, yaml.SequenceNode) else [(k, v)]
+        for at, n in pairs:
+            t = re.sub(r"\s+", " ", text(n)).strip()
+            if t:
+                out.append((k.value, at.start_mark.line + 1, t))
+    return out
+def pieces(t):
+    return {t} if len(t) < 4 else {t[i:i + 4] for i in range(len(t) - 3)}
+now = items(sys.argv[2])
+try:
+    archive = items(sys.argv[3]) if os.path.isfile(sys.argv[3]) else []
+except (yaml.YAMLError, OSError, ValueError):
+    archive = []
+keys = {k for k, _, _ in now}
+texts = [t for _, _, t in now + archive]
+exact = set(texts)
+pool = None
+for key, line, t in items(sys.argv[1]):
+    if t in exact or (key in keys and key not in kept):
+        continue
+    if pool is None:
+        pool = [pieces(x) for x in texts]
+    mine = pieces(t)
+    if any(len(mine & other) * 2 >= len(mine) for other in pool):
+        continue
+    print(key, line, 0 if key in keys else 1)
+' "$1" "$2" "$3" "$header_keys" "$kept_keys"
+}
+
+# Compare the memo with the copy of its last passing check, then keep a copy of it as it is now.
+# Prints a Note when an item was dropped. Runs only for a memo that passed.
+note_dropped() {
+  local dir name copies last dropped where count f
+  grep -q '^status:' "$file" || return 0
+  dir=$(dirname "$file")
+  name=$(basename "$file")
+  copies="$dir/.last-check"
+  last="$copies/$name"
+  # The copies hold what the memos hold, so they go when the memo goes.
+  for f in "$copies"/*; do
+    [ -f "$f" ] || continue
+    where=$(basename "$f")
+    [ -f "$dir/$where" ] || [ -f "$dir/${where%.before}" ] || rm -f "$f"
+  done
+  dropped=""
+  if [ -f "$last" ]; then
+    dropped=$("${runtime}_dropped" "$last" "$file" "$dir/done/$name" 2>/dev/null)
+  fi
+  if [ -n "$dropped" ]; then
+    mv -f "$last" "$last.before"
+    count=$(printf '%s\n' "$dropped" | wc -l | tr -d ' ')
+    where=$(printf '%s\n' "$dropped" | awk '
+      !($1 in lines) { order[++n] = $1 }
+      { lines[$1] = ($1 in lines) ? lines[$1] ", " $2 : $2; many[$1]++; gone[$1] = $3 }
+      END {
+        for (i = 1; i <= n; i++) {
+          k = order[i]
+          printf "%s%s (line%s %s%s)", (i > 1 ? ", " : ""), k, (many[k] > 1 ? "s" : ""), lines[k], (gone[k] ? "; the whole key is gone" : "")
+        }
+      }')
+    echo "Note: $count item(s) of the last checked version are in neither this memo nor its archive: $where. The lines are those of $last.before, the version before this one. Read them there. Write back what was lost by mistake, and move what is finished to the archive. Leave out only what is no longer true, or what the memo still says in other words."
+  fi
+  if grep -q '^status: open[[:space:]]*$' "$file"; then
+    # umask: the copies are for this user only, whatever the memo directory allows.
+    (umask 077 && mkdir -p "$copies" && cp "$file" "$last") 2>/dev/null ||
+      echo "Note: could not keep a copy in $copies, so the next check cannot name dropped items."
+  else
+    rm -f "$last"
+    [ -n "$dropped" ] || rm -f "$last.before"
+    rmdir "$copies" 2>/dev/null
+  fi
+}
+
 runtime="${RESUME_MEMO_YAML:-auto}"
 if [ "$runtime" = auto ]; then
   if command -v ruby >/dev/null 2>&1; then
@@ -529,4 +685,5 @@ elif [ -n "$secret_hits" ]; then
 elif [ "$yaml_status" -eq 3 ]; then
   exit 3
 fi
+note_dropped
 exit 0

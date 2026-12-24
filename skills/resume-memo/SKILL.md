@@ -143,6 +143,8 @@ Exit codes:
 
 A line that starts with `Note:` does not change the exit code. `Note: done: holds N item(s)` means an open memo still has finished items under `done`: move them to the archive. Run the check on the archive file too, whenever you wrote or changed it.
 
+`Note: N item(s) of the last checked version are in neither this memo nor its archive` names, by key and line, what the memo had at its last passing check and has lost since. `decisions`, `observations`, `failed`, `open_questions` and `user_instructions` are compared item by item, any other key only as a whole: compare the items of `next`, `in_progress`, `refs` and `commands` yourself. Read the named lines in the `.before` file that the note gives. Write back an item that was lost by mistake, and move a finished one to the archive. Leave out only an item that is no longer true, or one that the memo still holds in other words (an item that changed by more than half is named too). The note is printed once per loss, so act on it before you go on.
+
 A line `Hint: clock times at lines …` does not change the exit code either. It names the lines that hold a time of day and prints the current time. Compare each time on those lines with it, `created:` included: a time written from a feel for elapsed time is often off, and `created:` must be the time `date` printed when you wrote the memo. Replace such a time with the value of `date`, or write no time.
 
 If the exit code is 1, read `${CLAUDE_PLUGIN_ROOT}/skills/resume-memo/references/check-fixes.md` for how to fix each message, then run the check again.
@@ -151,15 +153,9 @@ The check covers the list keys `done`, `in_progress`, `next`, `open_questions`, 
 
 ### After a partial edit
 
-When part of a written memo is changed later (updating `in_progress` and `next`, or setting `status` after a restored task is done), run the check again, and compare the keys before and after:
+When part of a written memo is changed later (updating `in_progress` and `next`, or setting `status` after a restored task is done), run the check once before the edit and once after it. A passing check keeps a copy of the memo in `.last-check/` next to it, and the next one names what was lost in between (the `Note: N item(s) of the last checked version …` above). Update the archive before the second check: a decision or an observation that you moved out of the memo and that is not in the archive yet is named as lost.
 
-```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/check-memo.sh" --keys <memo path>
-```
-
-Run it before the edit too and keep the output. A key that was there before and is missing after is a mistake, unless it was meant to be deleted: write it back from the earlier content. The template drops empty keys, so do not expect every template key to be present.
-
-When replacing a section, replace up to just before the next key. Replacing from `next:` to the end of the file deletes the `refs` and `commands` that follow it. The load still succeeds, so only the key list shows it.
+When replacing a section, replace up to just before the next key. Replacing from `next:` to the end of the file deletes the `refs` and `commands` that follow it. The load still succeeds, so only that note shows it.
 
 Keep the memo to what is current. Each update does one of these to an item that has changed:
 
